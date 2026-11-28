@@ -228,16 +228,17 @@ def _when(cell, d: date, fmt: str = "%a, %d %b %Y") -> str:
     return d.strftime(fmt) + (f" · {time_part}" if time_part else "")
 
 
-def schedule_entries(row, today: date) -> list[tuple[date, str, str]]:
+def schedule_entries(row, today: date, ref_year: int | None = None) -> list[tuple[date, str, str]]:
     """Every upcoming rehearsal and show date of a row, chronological:
     [(date, "🥁 Rehearsal" | "🎭 Show", "Wed 1 Sep · 8:00 PM"), ...] — the
-    year is added only when it isn't the current one."""
+    year is added only when it differs from `ref_year` (default: this year)."""
+    ref_year = ref_year or today.year
     out = []
     for col, label in (("REHEARSAL DATE | TIME", "🥁 Rehearsal"), ("PERF DATE | TIME", "🎭 Show")):
         cell = row.get(col, "")
         for d in sorted(set(parse_cell_dates(cell))):
             if d >= today:
-                short = f"{d:%a} {d.day} {d:%b}" + ("" if d.year == today.year else f" {d.year}")
+                short = f"{d:%a} {d.day} {d:%b}" + ("" if d.year == ref_year else f" {d.year}")
                 out.append((d, label, short + _when(cell, d, "")))
     out.sort(key=lambda e: (e[0], e[1] != "🥁 Rehearsal"))
     return out
@@ -273,22 +274,25 @@ def _render_timeline(items, chat_id: int, now: datetime, n: int):
             current_group = group
 
         # Status is deliberately not shown — every non-REJECTED event is listed alike.
-        # Line 1: icon + name + next date (date only).
-        # Line 2: the same date with its time and the countdown.
+        # Line 1: icon + name + next show date (date only).
+        # Then EVERY upcoming show date with its time (countdown on the next
+        # one), the location, and last the rehearsals — last because a
+        # collapsed card shows only its first lines, so rehearsals are what
+        # sits behind the tap.
         head = f"{icon} <b>{html.escape(name)}</b>"
         if nd:
             head += f" · {nd.day} {nd:%b}"
         card = [head]
-        if nd:
-            time_part = _when(row.get("PERF DATE | TIME", ""), nd, "")
-            card.append(f"🗓 {nd:%a} {nd.day} {nd:%b}{html.escape(time_part)}  "
-                        f"<i>({_countdown((nd - today).days)})</i>")
+        ref_year = nd.year if nd else today.year
+        sched = schedule_entries(row, today, ref_year)
+        for d, lbl, w in sched:
+            if lbl == "🎭 Show":
+                tail = f"  <i>({_countdown((d - today).days)})</i>" if d == nd else ""
+                card.append(f"🗓 {html.escape(w)}{tail}")
         location = str(row.get("LOCATION", "")).strip()
         if location and location != "-":
             card.append(f"📍 {html.escape(location)}")
-        sched = schedule_entries(row, today)
-        if len(sched) > 1 or (sched and not nd):
-            card += [f"{lbl} · {html.escape(w)}" for _d, lbl, w in sched]
+        card += [f"{lbl} · {html.escape(w)}" for _d, lbl, w in sched if lbl == "🥁 Rehearsal"]
         lines.append("<blockquote expandable>" + "\n".join(card) + "</blockquote>")
 
         label = f"{icon} {name}" + (f" · {nd.day} {nd:%b}" if nd else "")
@@ -673,7 +677,7 @@ def refresh_timeline_soon(bot) -> None:
 
 
 async def timeline_daily_job(context) -> None:
-    """09:01 SGT (and once on startup): archive finished topics, refresh timeline."""
+    """01:00 SGT (and once on startup): archive finished topics, refresh timeline."""
     try:
         await ensure_updates_topic_name(context.bot)
     except Exception as exc:

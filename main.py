@@ -245,7 +245,8 @@ async def on_startup(application):
     # refresh the timeline daily, plus once shortly after boot so a fresh
     # deploy (or Heroku's daily dyno cycle) brings it up to date right away.
     from handlers.timeline_handlers import timeline_daily_job
-    application.job_queue.run_daily(timeline_daily_job, time=datetime.time(hour=9, minute=1, tzinfo=sg_tz))
+    # 01:00 SGT, not 09:01 — an 8 AM show must already read "today" on the morning of it.
+    application.job_queue.run_daily(timeline_daily_job, time=datetime.time(hour=1, minute=0, tzinfo=sg_tz))
     application.job_queue.run_once(timeline_daily_job, when=20)
     # 📈 Monthly attendance rate → the 📢 NTUFD Updates topic (1st, 09:05 SGT).
     # from handlers.timeline_handlers import monthly_attendance_job

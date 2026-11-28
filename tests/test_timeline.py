@@ -166,10 +166,13 @@ def test_full_schedule_collapses_rehearsals_and_extra_shows():
     assert card.splitlines()[0] == "🎭 <b>Gala</b> · 1 Dec"
     assert card.splitlines()[1].startswith("🗓 Tue 1 Dec · 8:00 PM  <i>(in ")
     assert "━━ <b>DECEMBER 2026</b> ━━" in text
-    assert card.splitlines()[-3:] == ["🥁 Rehearsal · Sat 28 Nov · 2:00 PM",
-                                      "🎭 Show · Tue 1 Dec · 8:00 PM",
-                                      "🎭 Show · Wed 2 Dec · 8:00 PM"]
-    assert "5 Nov" not in card and "more date" not in text
+    # Every show date up top (countdown on the next one only), then the
+    # location, and the rehearsals last — behind the collapse.
+    assert card.splitlines()[1:] == ["🗓 Tue 1 Dec · 8:00 PM  <i>(in 23 days)</i>",
+                                     "🗓 Wed 2 Dec · 8:00 PM",
+                                     "📍 Hall",
+                                     "🥁 Rehearsal · Sat 28 Nov · 2:00 PM"]
+    assert "5 Nov" not in card and "🎭 Show" not in card
 
 
 def test_single_date_event_card_has_no_schedule():

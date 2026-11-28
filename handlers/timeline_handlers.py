@@ -273,7 +273,12 @@ def _render_timeline(items, chat_id: int, now: datetime, n: int):
             current_group = group
 
         # Status is deliberately not shown — every non-REJECTED event is listed alike.
-        card = [f"{icon} <b>{html.escape(name)}</b>"]
+        # Line 1: icon + name + next date (date only).
+        # Line 2: the same date with its time and the countdown.
+        head = f"{icon} <b>{html.escape(name)}</b>"
+        if nd:
+            head += f" · {nd.day} {nd:%b}"
+        card = [head]
         if nd:
             time_part = _when(row.get("PERF DATE | TIME", ""), nd, "")
             card.append(f"🗓 {nd:%a} {nd.day} {nd:%b}{html.escape(time_part)}  "

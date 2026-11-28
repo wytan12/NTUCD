@@ -163,8 +163,8 @@ def test_full_schedule_collapses_rehearsals_and_extra_shows():
     r["REHEARSAL DATE | TIME"] = "05 Nov 2026\n28 Nov 2026  2:00 PM"   # first one is past
     text, _ = build_timeline([r], -1001, datetime(2026, 11, 8, 9, 0))
     card = text.split("<blockquote expandable>")[1].split("</blockquote>")[0]
-    assert card.splitlines()[0] == "🎭 <b>Gala</b>"
-    assert card.splitlines()[1].startswith("🗓 Tue 1 Dec · 8:00 PM")
+    assert card.splitlines()[0] == "🎭 <b>Gala</b> · 1 Dec"
+    assert card.splitlines()[1].startswith("🗓 Tue 1 Dec · 8:00 PM  <i>(in ")
     assert "━━ <b>DECEMBER 2026</b> ━━" in text
     assert card.splitlines()[-3:] == ["🥁 Rehearsal · Sat 28 Nov · 2:00 PM",
                                       "🎭 Show · Tue 1 Dec · 8:00 PM",

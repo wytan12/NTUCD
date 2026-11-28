@@ -178,12 +178,26 @@ def invalidate_sheet_cache(sheet_name=None, tab_name=None):
                 if k[0] == sheet_name and (tab_name is None or k[1] == tab_name):
                     cache.pop(k, None)
 
-def append_to_others_list(thread_id, event_name: str = ""):
-    """Append thread ID and event name to the OTHERS tab in the main sheet."""
+OTHERS_DATE_HEADER = "EVENT DATE | TIME"
+
+
+def append_to_others_list(thread_id, event_name: str = "", event_date: str = ""):
+    """Append `THREAD ID | EVENT NAME | EVENT DATE | TIME` to the OTHERS tab.
+
+    The date (optional, `DD Mon YYYY  H:MM AM/PM` lines, blank = no date) places
+    the topic on the 📢 NTUFD Updates timeline. The column C header is written
+    the first time it is missing, so older sheets upgrade themselves."""
     try:
         from config import SHEET_NAME
         sheet = get_gspread_sheet(sheet_name=SHEET_NAME, tab_name="OTHERS")
-        sheet.append_row([str(thread_id), event_name], value_input_option="USER_ENTERED")
+        try:
+            if not str(sheet.acell("C1").value or "").strip():
+                sheet.update_acell("C1", OTHERS_DATE_HEADER)
+        except Exception as e:
+            print(f"[WARN] Could not set the OTHERS date header: {e}")
+        # RAW so "15 Nov 2026  7:00 PM" stays text — USER_ENTERED would let
+        # Sheets turn it into a date serial the timeline can't parse.
+        sheet.append_row([int(thread_id), event_name, event_date], value_input_option="RAW")
         invalidate_sheet_cache(tab_name="OTHERS")
         print(f"[INFO] Thread ID {thread_id} ({event_name}) logged to OTHERS tab.")
         from utils.constants import OTHERS_THREAD_IDS

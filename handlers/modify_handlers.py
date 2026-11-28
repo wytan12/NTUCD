@@ -229,12 +229,19 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
             return ConversationHandler.END
 
         rename_warning = ""
-        if "EVENT NAME" in pending_edits:
-            new_topic_name = f"PERF - {updated_row.get('EVENT NAME', '')}".strip()
+        if "EVENT NAME" in pending_edits or "PERF DATE | TIME" in pending_edits:
+            # Goes through the timeline module so an archived (past) topic keeps
+            # its `✔️ name (date)` form, and one moved back to the future reopens.
+            from handlers.timeline_handlers import sync_topic_after_edit
             try:
-                await context.bot.edit_forum_topic(chat_id=CHAT_ID, message_thread_id=thread_id, name=new_topic_name)
+                await sync_topic_after_edit(context.bot, updated_row)
             except Exception as exc:
                 rename_warning = f"\n\n⚠️ *Sheet and summary updated, but topic rename failed:* `{exc}`"
+
+        # Every save can change what the 📅 Upcoming Performances timeline shows
+        # (name, date, location, status) — refresh it in the background.
+        from handlers.timeline_handlers import refresh_timeline_soon
+        refresh_timeline_soon(context.bot)
 
         old_status = str(row.get("STATUS", "")).strip().upper()
         new_status = str(updated_row.get("STATUS", "")).strip().upper()

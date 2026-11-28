@@ -14,7 +14,8 @@ from telegram.ext import (
     ContextTypes,
     PicklePersistence,
 )
-from telegram.error import BadRequest, Forbidden, NetworkError, TimedOut
+from telegram.error import BadRequest, Conflict, Forbidden, NetworkError, TimedOut
+from utils.conflict_guard import ConflictGuard
 import datetime
 import asyncio
 import traceback
@@ -64,6 +65,9 @@ admin_commands = [
     # BotCommand("info", "Preview summary card details in DM")
 ]
 
+_conflict_guard = ConflictGuard()
+
+
 async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     """Catch every exception that escapes a handler.
 
@@ -89,6 +93,20 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
     )
     if is_transient:
         print(f"[ERROR][transient] {type(err).__name__}: {err}")
+        return
+
+    # Conflict = another getUpdates poller with this token. A few seconds of it
+    # is the Heroku restart overlap (new dyno polls before the old one stops) —
+    # log it as [transient] so the alert tee ignores it. Only a streak that
+    # outlives a restart means a real second instance, and that alerts once.
+    if isinstance(err, Conflict):
+        if _conflict_guard.record():
+            print(
+                f"[ERROR] Polling Conflict for {_conflict_guard.streak_seconds():.0f}s straight - "
+                "another bot instance is using this token (check `heroku ps`, other apps, local runs)."
+            )
+        else:
+            print(f"[ERROR][transient] Conflict (likely dyno restart overlap): {err}")
         return
 
     summary = f"[ERROR] Unhandled exception while processing an update: {type(err).__name__}: {err}"
@@ -222,6 +240,17 @@ async def on_startup(application):
     application.job_queue.run_daily(daily_reminder_cron_job, time=target_time)
     # application.job_queue.run_once(daily_reminder_cron_job, when=10)  
     print(f"[AUTOMATION] Background automated checker established for daily execution at: {target_time}")
+
+    # 📅 Upcoming Performances timeline: archive finished PERF topics and
+    # refresh the timeline daily, plus once shortly after boot so a fresh
+    # deploy (or Heroku's daily dyno cycle) brings it up to date right away.
+    from handlers.timeline_handlers import timeline_daily_job
+    application.job_queue.run_daily(timeline_daily_job, time=datetime.time(hour=9, minute=1, tzinfo=sg_tz))
+    application.job_queue.run_once(timeline_daily_job, when=20)
+    # 📈 Monthly attendance rate → the 📢 NTUFD Updates topic (1st, 09:05 SGT).
+    # from handlers.timeline_handlers import monthly_attendance_job
+    # application.job_queue.run_monthly(monthly_attendance_job, when=datetime.time(hour=9, minute=5, tzinfo=sg_tz), day=1)
+    # application.job_queue.run_once(monthly_attendance_job, when=30)  # quick local test
     # Welcome Tea automation is run manually — the 30s sheet-polling tick is
     # disabled. /attd and /verification read settings directly and are unaffected.
     # schedule_welcome_tea_jobs(application)

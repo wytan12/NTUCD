@@ -11,6 +11,7 @@ PERF_REHEARSAL = 55
 PERF_DATE = 56
 PERF_LOCATION = 57
 PERF_OTHER_INFO = 58
+OTHERS_DATE = 59
 
 # Global state tracking
 initialized_topics = set()

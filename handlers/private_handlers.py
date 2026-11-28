@@ -11,6 +11,7 @@ from services.google_sheets import get_gspread_sheet, get_cached_records, get_ca
 from services.alerts import who
 from utils.constants import (
     WAITING_TOPIC_TITLE, PERF_EVENT_NAME, PERF_REHEARSAL, PERF_DATE, PERF_LOCATION, PERF_OTHER_INFO,
+    OTHERS_DATE,
 )
 
 PERF_EVENT_TYPES = [
@@ -127,6 +128,33 @@ async def _render_step(message, prompt: str, reply_markup: InlineKeyboardMarkup)
     msg = await message.reply_text(prompt, reply_markup=reply_markup, parse_mode="Markdown")
     if context and hasattr(context, "user_data"):
         context.user_data["master_dash_id"] = msg.message_id
+
+_OTHERS_DATE_PROMPT = (
+    "☕ *New OTHERS Topic*\n\n*Step 2/2: Event Date & Time* _(optional)_\n"
+    "Used to place it on the 🗓 timeline in 📢 NTUFD Updates.\n\n"
+    "*Examples:*\n• `31 aug, 7pm`\n• `31 aug` — date only\n\n"
+    "For multiple dates: separate into new lines\n"
+    "Separate the date and time using a *comma (,)*"
+)
+
+
+def _others_date_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏭ Skip (No Date)", callback_data="SKIP_PERF_FIELD|others_date")],
+        [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")],
+    ])
+
+
+def _others_confirm_view(title: str, event_date: str):
+    when = event_date.replace("\n", "\n   ") if event_date else "— (listed after dated events)"
+    text = (f"❓ *Confirm creation request*\n\nWould you like to build the following "
+            f"*OTHERS* forum topic channel entry?\n• Title: `{title}`\n• Date: {when}")
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Create Others Topic", callback_data="CONFIRM_NEW_OTHERS")],
+        [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")],
+    ])
+    return text, keyboard
+
 
 async def _show_perf_summary(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     ud = context.user_data
@@ -527,21 +555,41 @@ async def handle_private_command(update: Update, context: ContextTypes.DEFAULT_T
     if state == WAITING_TOPIC_TITLE:
         context.user_data["temp_title"] = text
         if context.user_data.get("temp_type") == "OTHERS":
-            keyboard = [
-                [InlineKeyboardButton("✅ Create Others Topic", callback_data="CONFIRM_NEW_OTHERS")],
-                [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")]
-            ]
             active_dash_id = context.user_data.get("master_dash_id")
             if active_dash_id:
                 try: await message.delete()
                 except Exception: pass
                 await context.bot.edit_message_text(
                     chat_id=message.chat.id, message_id=active_dash_id,
-                    text=f"❓ *Confirm creation request*\n\nWould you like to build the following *OTHERS* forum topic channel entry?\n• Title: `{text}`",
-                    reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown"
+                    text=_OTHERS_DATE_PROMPT, reply_markup=_others_date_keyboard(),
+                    parse_mode="Markdown"
                 )
-                context.user_data["dm_state"] = None
+                context.user_data["dm_state"] = OTHERS_DATE
                 return
+
+    if state == OTHERS_DATE:
+        try: await message.delete()
+        except Exception: pass
+        active_dash_id = context.user_data.get("master_dash_id")
+        try:
+            event_date = "\n".join(parse_and_format_dates(text))
+        except ValueError as e:
+            if active_dash_id:
+                try:
+                    await context.bot.edit_message_text(
+                        chat_id=message.chat.id, message_id=active_dash_id,
+                        text=f"⚠️ *ERROR:* {e}\n\n{_OTHERS_DATE_PROMPT}\n\n👉 _Please re-enter:_",
+                        reply_markup=_others_date_keyboard(), parse_mode="Markdown")
+                except Exception: pass
+            return
+        context.user_data["temp_others_date"] = event_date
+        context.user_data["dm_state"] = None
+        if active_dash_id:
+            view, kb = _others_confirm_view(context.user_data.get("temp_title", ""), event_date)
+            await context.bot.edit_message_text(
+                chat_id=message.chat.id, message_id=active_dash_id, text=view,
+                reply_markup=kb, parse_mode="Markdown")
+        return
 
     if context.user_data.get("modify_field") and not text.startswith("/"):
         current_field = context.user_data.get("modify_field")
@@ -739,6 +787,12 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
 
     if data.startswith("SKIP_PERF_FIELD|"):
         field = data.split("|")[1]
+        if field == "others_date":
+            context.user_data["temp_others_date"] = ""
+            context.user_data["dm_state"] = None
+            view, kb = _others_confirm_view(context.user_data.get("temp_title", ""), "")
+            await query.edit_message_text(view, reply_markup=kb, parse_mode="Markdown")
+            return
         if field == "rehearsal":
             context.user_data["temp_rehearsal"] = "-"
             if context.user_data.get("in_summary_mode"):
@@ -790,8 +844,10 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
             OTHERS_THREAD_IDS.add(tid)
             initialized_topics.add(tid)
             from services.google_sheets import append_to_others_list
-            append_to_others_list(tid, title)
-            
+            append_to_others_list(tid, title, context.user_data.get("temp_others_date", ""))
+            from handlers.timeline_handlers import refresh_timeline_soon
+            refresh_timeline_soon(context.bot)
+
             await query.answer(f"🎉 Success! OTHERS Topic '{title}' established!", show_alert=True)
             current_dash_id = context.user_data.get("master_dash_id")
             context.user_data.clear()
@@ -842,6 +898,9 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
             group_data = context.application.bot_data.setdefault("group_chat_data", {}).setdefault(CHAT_ID, {})
             await publish_performance_summary(bot=context.bot, chat_data_store=group_data, sheet=sheet, chat_id=CHAT_ID, thread_id=thread_id, event_name=event_name, rehearsal_date=rehearsal_date, perf_date=perf_date, location=location, other_info=other_info)
         except Exception: pass
+
+        from handlers.timeline_handlers import refresh_timeline_soon
+        refresh_timeline_soon(context.bot)
 
         await query.answer(f"🎉 Success! Forum Topic ID {thread_id} established and published!", show_alert=True)
         current_dash_id = context.user_data.get("master_dash_id")
@@ -984,33 +1043,13 @@ async def handle_dashboard_navigation(update: Update, context: ContextTypes.DEFA
         chunk = rows[start:start + per_page]
 
         # --- summary block (all members, not just this page) ---
-        genders = get_member_genders()
-        cat_counts, gen_counts = {}, {"M": 0, "F": 0, "?": 0}
-        for nm, _a, _p, tag in rows:
-            cat = tag.rstrip("0123456789") or "—"
-            cat_counts[cat] = cat_counts.get(cat, 0) + 1
-            gen_counts[genders.get(nm.strip().lower(), "?")] += 1
-        _cat_order = ["SG", "SEG", "SP", "SU", "JG", "JEG", "JP", "JU", "—"]
-        ordered = [c for c in _cat_order if c in cat_counts] + \
-                  [c for c in cat_counts if c not in _cat_order]
-        cat_line = " · ".join(f"{c} {cat_counts[c]}" for c in ordered)
-        gen_line = f"M {gen_counts['M']} · F {gen_counts['F']}" + \
-                   (f" · ? {gen_counts['?']}" if gen_counts["?"] else "")
+        from utils.helpers import attendance_rate_summary, attendance_rate_lines
+        cat_line, gen_line = attendance_rate_summary(rows, get_member_genders())
 
         subhead = (f"_{polls} training{'s' if polls != 1 else ''} this semester · "
                    f"{len(rows)} active members_\n"
                    f"📊 {cat_line}\n👥 {gen_line}")
-        body = []
-        prev_group = None
-        for nm, attended, pol, tag in chunk:
-            group = tag.rstrip("0123456789")          # category: "JU4"→"JU", "SG"→"SG"
-            if prev_group is not None and group != prev_group:
-                body.append("")                       # blank line between categories
-            prev_group = group
-            pct = min(100, round(attended / pol * 100))
-            dot = "🟢" if pct >= 80 else "🟡" if pct >= 50 else "🔴"
-            pre = f"({tag}) " if tag else ""
-            body.append(f"{dot} *{f'{pct}%':>4}*  {pre}{nm}  ({attended}/{pol})")
+        body = attendance_rate_lines(chunk)
         text = "📈 *Training Attendance Rate*\n" + subhead + "\n\n" + "\n".join(body)
 
         def _rate_page_cb(p):

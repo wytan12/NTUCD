@@ -46,3 +46,44 @@ def _date_label_from_display(date_str: str) -> str:
         except Exception:
             continue
     return date_str
+
+# ---------------------------------------------------------------------------
+# Attendance Rate formatting — shared by the Cockpit panel (Markdown) and the
+# monthly post in the NTUFD Updates topic (HTML), so the two never disagree.
+# ---------------------------------------------------------------------------
+
+_RATE_CAT_ORDER = ["SG", "SEG", "SP", "SU", "JG", "JEG", "JP", "JU", "—"]
+
+
+def attendance_rate_summary(rows, genders):
+    """(cat_line, gen_line) over ALL rows from get_training_attendance_rates()."""
+    cat_counts, gen_counts = {}, {"M": 0, "F": 0, "?": 0}
+    for nm, _a, _p, tag in rows:
+        cat = tag.rstrip("0123456789") or "—"
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+        gen_counts[genders.get(nm.strip().lower(), "?")] += 1
+    ordered = [c for c in _RATE_CAT_ORDER if c in cat_counts] + \
+              [c for c in cat_counts if c not in _RATE_CAT_ORDER]
+    cat_line = " · ".join(f"{c} {cat_counts[c]}" for c in ordered)
+    gen_line = f"M {gen_counts['M']} · F {gen_counts['F']}" + \
+               (f" · ? {gen_counts['?']}" if gen_counts["?"] else "")
+    return cat_line, gen_line
+
+
+def attendance_rate_lines(rows, bold=lambda s: f"*{s}*", esc=lambda s: s):
+    """One line per member, a blank line between categories.
+
+    `bold` / `esc` pick the markup: Markdown by default (the Cockpit panel),
+    HTML for the group post.
+    """
+    body, prev_group = [], None
+    for nm, attended, pol, tag in rows:
+        group = tag.rstrip("0123456789")          # category: "JU4"→"JU", "SG"→"SG"
+        if prev_group is not None and group != prev_group:
+            body.append("")
+        prev_group = group
+        pct = min(100, round(attended / pol * 100)) if pol else 0
+        dot = "🟢" if pct >= 80 else "🟡" if pct >= 50 else "🔴"
+        pre = f"({esc(tag)}) " if tag else ""
+        body.append(f"{dot} {bold(f'{pct}%'.rjust(4))}  {pre}{esc(nm)}  ({attended}/{pol})")
+    return body

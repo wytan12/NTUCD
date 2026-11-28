@@ -533,7 +533,11 @@ async def handle_remind_escrow_callback(update: Update, context: ContextTypes.DE
     status_col = SHEET_COLUMNS.index("STATUS") + 1
     sheet.update_cell(row_number, status_col, "ACCEPTED")
     invalidate_sheet_cache(tab_name=SHEET_TAB_NAME)
-    
+
+    # ⏳ → ✅ on the 📅 Upcoming Performances timeline.
+    from handlers.timeline_handlers import refresh_timeline_soon
+    refresh_timeline_soon(context.bot)
+
     updated_row = sheet.row_values(row_number)
     while len(updated_row) < len(SHEET_COLUMNS):
         updated_row.append("")

@@ -77,7 +77,7 @@ sg_tz = pytz.timezone("Asia/Singapore")
 
 # Sheet Columns
 SHEET_COLUMNS = ["THREAD ID", "EVENT TYPE", "EVENT NAME", "REHEARSAL DATE | TIME", "PERF DATE | TIME", "LOCATION",
-                 "OTHER INFO", "REMUNATION", "STATUS", "SUMMARY MSG ID"]
+                 "OTHER INFO", "REMUNERATION", "STATUS", "SUMMARY MSG ID"]
 
 # --- Admin tiers (role-driven from MEMBER INFO Role/Position + Tele ID) ---
 # MAIN admins: dashboard access + receive every admin alert/reminder DM.

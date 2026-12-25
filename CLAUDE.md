@@ -129,9 +129,9 @@ Columns: `THREAD ID | EVENT TYPE | EVENT NAME | REHEARSAL DATE | TIME | PERF DAT
 - Each row = one performance forum topic
 - `EVENT TYPE`: `EXT` or `INT` — stored but **not shown** in the pinned summary
 - `PERF DATE | TIME` may be `TBD` (the wizard's Skip button)
-- `STAGE SIZE`: free-text stage requirement, `-` when skipped; shown in the pinned
-  summary (after Location) only when filled. Formatted as plain text in the sheet so
-  `10-8` can't become a date
+- `STAGE SIZE`: free-text stage requirement, `-` when skipped. **Internal** — shown on
+  the edit screen, wizard preview and Performance Ledger, never in the pinned summary.
+  Formatted as plain text in the sheet so `10-8` can't become a date
 - `STATUS`: blank (pending) → `ACCEPTED` or `REJECTED`
 - `SUMMARY MSG ID`: message id of the current pinned summary; `publish_performance_summary`
   unpins/deletes the old message and stores the new id here
@@ -609,7 +609,7 @@ on the spot and sent the link.
    **upcoming / TBD events only**, soonest first; finished
    and REJECTED ones sit behind `📁 Past & Rejected (n)`, `LAUNCH_MODIFY_CLOSED`;
    both views come from `_modify_list_view` / `perf_picker_rows`): the field menu shows a **public summary preview + internal registry
-   preview** (Event Type / Remuneration / Status). Edits are **staged in
+   preview** (Event Type / Stage Size / Remuneration / Status). Edits are **staged in
    `user_data` ("pending edits")** — nothing is written until 💾 **Save & Push
    Updates**, which batch-writes the changed cells, then:
    - renames the forum topic if EVENT NAME changed,
@@ -861,7 +861,7 @@ bubble with a 🔙 Back to its hub + 🦅 Exit to Cockpit):
 
 | Sub-view | `DASH_VIEW\|…` | Action |
 |---|---|---|
-| 📊 Performance Ledger | `LEDGER` | status list (✅/⏳/❌, latest first, `+n more` date collapsing) **with a 👤 performers line per event** from PERF TABULATION |
+| 📊 Performance Ledger | `LEDGER` | status list (✅/⏳/❌, latest first, `+n more` date collapsing) **with a 👤 performers line per event** from PERF TABULATION, and a 📐 stage-size line when one is set |
 | 🧵 Thread Index | `THREADS` | thread-id directory (General 0, Voting 53 hardcoded, PERF, OTHERS) |
 | 👥 Member Roster | `MEMBERS` / `MEMBERS_<tok>` | grouped member menu: 🎩 Graduates (`Year == "-"`, top) → 🌏 Exchange (98) → 🎓 Year N → other named groups → ❓ Unassigned; counts on buttons, drill-down per group |
 | 📈 Attendance Rate | `ATTD_RATE` / `ATTD_RATE_<n>` | per-member regular-training attendance rate = ATTENDANCE col B `Tabulation` ÷ polled-REG-date count. Active members only. Each row `🟢 *100%*  (SU3) Wei Yin  (12/15)` (🟢≥80 / 🟡≥50 / 🔴 dot, `%` clamped at 100). Sorted **Seniors → Juniors → unknown**, then year category (Graduate → Exchange → Postgrad → Undergrad), then rate desc, then nickname — year shows in the tag but is **not** a sort term; a **blank line** separates each category (`JP` | `JU` | …). Header carries a **summary** over all members: `📊` per-category counts (`get_member_genders` + tag) and `👥 M / F` gender totals. Paginated **20/page**. `_member_tag_map()` builds the `(S/J)(G/EG/P<n>/U<n>)` tag + `(sen_rank, cat_rank)` sort key from MEMBER INFO `Seniority` (col Q) + `Year`. Data from `get_training_attendance_rates()` → `(nick, attended, polls, tag)` (smart-cached, 0 API calls warm) |

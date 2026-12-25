@@ -13,12 +13,10 @@ def build_performance_summary(
     perf_date: str,
     location: str,
     other_info: str,
-    stage_size: str = "",
 ) -> str:
     """Return the formatted pinned performance summary message.
 
     Rehearsal date is omitted from display when it is '-' or blank.
-    Stage size is likewise omitted when '-' or blank (older rows have none).
     Performance date shows 'TBD' when it is 'TBD' or blank (skipped in wizard).
     """
     lines = ["📢 *Performance Opportunity*\n"]
@@ -39,10 +37,6 @@ def build_performance_summary(
 
     lines.append(f"📌 *Location*\n• {location.strip()}\n")
 
-    stage = str(stage_size or "").strip()  # a bare number comes back from Sheets as int
-    if stage and stage != "-":
-        lines.append(f"📐 *Stage Size Requirement*\n• {stage}\n")
-
     info = other_info.strip() if other_info else ""
     lines.append(f"📝 *Other Info*\n{info if info else '-'}")
 
@@ -60,7 +54,6 @@ async def publish_performance_summary(
     perf_date: str,
     location: str,
     other_info: str,
-    stage_size: str = "",
 ):
     """Post or refresh the pinned summary using persistent Google Sheet tracking."""
     from services.google_sheets import perf_column, perf_header
@@ -95,7 +88,6 @@ async def publish_performance_summary(
         perf_date=perf_date,
         location=location,
         other_info=other_info,
-        stage_size=stage_size,
     )
 
     new_message = await bot.send_message(

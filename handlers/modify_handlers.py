@@ -1,6 +1,7 @@
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 from telegram.error import BadRequest
+from telegram.helpers import escape_markdown
 import asyncio
 
 from utils.constants import MODIFY_VALUE
@@ -90,15 +91,17 @@ async def initiate_modify_via_dm(
             perf_date=row.get("PERF DATE | TIME", "TBD"),
             location=row.get("LOCATION", "TBD"),
             other_info=row.get("OTHER INFO", "-"),
-            stage_size=row.get("STAGE SIZE", ""),
         )
     )
 
     # Build the Internal Registry Preview
     remuneration_val = row.get('REMUNERATION') or '—'
+    stage_size = str(row.get("STAGE SIZE", "") or "").strip()
+    stage_val = escape_markdown(stage_size) if stage_size not in ("", "-") else "—"
     internal_preview = (
         f"🔒 *Internal Registry (Will not be posted):*\n"
         f"🏷️ *Event Type:* {row.get('EVENT TYPE', 'EXT')}\n"
+        f"📐 *Stage Size:* {stage_val}\n"
         f"💰 *Remuneration:* {remuneration_val}\n"
         f"🚥 *Status:* {row.get('STATUS', 'PENDING')}\n"
     )
@@ -274,7 +277,7 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
                     print(f"Failed to send cancellation notice: {e}")
 
         # 🧠 THE SMART LOGIC GATE & 🔔 NEW FEATURE 2: Bypass Summary for REJECTED
-        public_fields = ["EVENT NAME", "REHEARSAL DATE | TIME", "PERF DATE | TIME", "LOCATION", "STAGE SIZE", "OTHER INFO"]
+        public_fields = ["EVENT NAME", "REHEARSAL DATE | TIME", "PERF DATE | TIME", "LOCATION", "OTHER INFO"]
         public_changed = any(f in pending_edits for f in public_fields)
 
         if public_changed:
@@ -295,7 +298,6 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
                         perf_date=updated_row.get("PERF DATE | TIME", ""),
                         location=updated_row.get("LOCATION", ""),
                         other_info=updated_row.get("OTHER INFO", ""),
-                        stage_size=updated_row.get("STAGE SIZE", ""),
                     )
                     success_msg = f"✅ *Published and pinned the updated summary in the topic!*{rename_warning}"
                 except Exception as exc:

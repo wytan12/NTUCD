@@ -142,3 +142,14 @@ def test_checklist_counts_down_to_the_next_show():
     with patch.object(ah, "datetime", FixedNow):
         assert ah._next_date_object("20 Dec 2026\n19 Feb 2027").date() == date(2027, 2, 19)
         assert ah._next_date_object("TBD") is None
+
+
+def test_ledger_shows_stage_size_only_when_set():
+    records = [{**row(1, "Gala", "12 Feb 2027", "ACCEPTED"), "STAGE SIZE": "10m_x 8m"},
+               {**row(2, "Skipped", "TBD"), "STAGE SIZE": "-"}, row(3, "Blank", "TBD")]
+    with patch.object(ph, "get_all_perf_performers", return_value={"1": ["Ann"]}), \
+         patch(f"{__name__}.RECORDS", records):
+        query, _ = _navigate("LEDGER", False)
+    text = query.edit_message_text.call_args.args[0]
+    assert "✅ *Gala*\n    📅 12 Feb 2027\n    📐 10m\\_x 8m\n    👤 (1) _Ann_" in text
+    assert text.count("📐") == 1

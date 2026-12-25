@@ -5,6 +5,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 
 from config import ADMIN_DM_USER_IDS, CHAT_ID, SHEET_TAB_NAME
+from telegram.helpers import escape_markdown
 from handlers.conversation_handlers import build_performance_summary, clean_stage_size, publish_performance_summary
 from services.date_parser import parse_and_format_dates
 from services.google_sheets import get_gspread_sheet, get_cached_records, get_cached_values, invalidate_sheet_cache, is_main_admin, get_all_perf_performers, build_perf_row, perf_header
@@ -111,7 +112,7 @@ def _build_progress_tracker(ud: dict) -> str:
     if ud.get("temp_location"):
         lines.append(f"✅ *Location:* {ud['temp_location']}")
     if ud.get("temp_stage_size"):
-        lines.append(f"✅ *Stage Size:* {ud['temp_stage_size']}")
+        lines.append(f"✅ *Stage Size:* {escape_markdown(ud['temp_stage_size'])}")
     if ud.get("temp_other_info"):
         lines.append(f"✅ *Other Info:* {ud['temp_other_info']}")
     lines.append("—" * 15)
@@ -192,14 +193,17 @@ async def _show_perf_summary(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     summary_card = build_performance_summary(
         event_name=event_name, rehearsal_date=rehearsal,
-        perf_date=perf_date, location=location, other_info=other_info,
-        stage_size=ud.get("temp_stage_size", "-")
+        perf_date=perf_date, location=location, other_info=other_info
     )
+    stage_size = ud.get("temp_stage_size", "-")
+    stage_val = escape_markdown(stage_size) if stage_size != "-" else "—"
     
     prompt_text = (
         f"📋 *Performance Topic Entry Preview*\n"
         f"Plss verify all fields details before creating\n\n"
-        f"{summary_card}"
+        f"{summary_card}\n\n"
+        f"🔒 *Internal Registry (Will not be posted):*\n"
+        f"📐 *Stage Size:* {stage_val}"
     )
     
     keyboard = InlineKeyboardMarkup([
@@ -995,7 +999,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
 
         try:
             group_data = context.application.bot_data.setdefault("group_chat_data", {}).setdefault(CHAT_ID, {})
-            await publish_performance_summary(bot=context.bot, chat_data_store=group_data, sheet=sheet, chat_id=CHAT_ID, thread_id=thread_id, event_name=event_name, rehearsal_date=rehearsal_date, perf_date=perf_date, location=location, other_info=other_info, stage_size=stage_size)
+            await publish_performance_summary(bot=context.bot, chat_data_store=group_data, sheet=sheet, chat_id=CHAT_ID, thread_id=thread_id, event_name=event_name, rehearsal_date=rehearsal_date, perf_date=perf_date, location=location, other_info=other_info)
         except Exception: pass
 
         from handlers.timeline_handlers import refresh_timeline_soon
@@ -1213,6 +1217,11 @@ async def handle_dashboard_navigation(update: Update, context: ContextTypes.DEFA
                         date_display = first_date
 
                 lines.append(f"{emoji} *{event_name}*\n    📅 {date_display}")
+
+                stage = str(row.get("STAGE SIZE", "") or "").strip()
+                if stage and stage != "-":
+                    # Escaped: one stray `_` would make Telegram reject the whole ledger.
+                    lines.append(f"    📐 {escape_markdown(stage)}")
 
                 tid = str(row.get("THREAD ID", "")).strip()
                 performers = performers_map.get(tid, [])

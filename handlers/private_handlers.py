@@ -286,7 +286,8 @@ def perf_picker_rows(records, today, *, prefix: str, callback: str, view: str, c
     Main view: upcoming / TBD events, soonest first, with a button to the
     `closed` view (finished and REJECTED ones, latest first). `view` is the
     DASH_VIEW target; its closed twin is `<view>_CLOSED`. Buttons read
-    `<prefix> <event name> (<thread id>)`.
+    `<prefix> <date> · <event name>`: the next show, or the last one when closed.
+    Date first, because Telegram cuts long labels off at the end.
     """
     from datetime import date
     from handlers.timeline_handlers import is_past_event, parse_cell_dates
@@ -305,11 +306,14 @@ def perf_picker_rows(records, today, *, prefix: str, callback: str, view: str, c
     upcoming.sort(key=lambda e: e[0])
     done.sort(key=lambda e: e[0], reverse=True)
 
-    rows = [
-        [InlineKeyboardButton(f"{prefix} {row.get('EVENT NAME') or 'Unnamed Event'} ({row['THREAD ID']})",
-                              callback_data=f"{callback}|{row['THREAD ID']}")]
-        for _, row in (done if closed else upcoming)
-    ]
+    rows = []
+    for day, row in (done if closed else upcoming):
+        name = str(row.get("EVENT NAME") or "Unnamed Event").strip()
+        if day in (date.min, date.max):
+            when = "TBD"
+        else:
+            when = f"{day.day} {day:%b}" + ("" if day.year == today.year else f" {day.year}")
+        rows.append([InlineKeyboardButton(f"{prefix} {when} · {name}", callback_data=f"{callback}|{row['THREAD ID']}")])
 
     nav = []
     if closed:

@@ -5,12 +5,12 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 
 from config import ADMIN_DM_USER_IDS, CHAT_ID, SHEET_TAB_NAME
-from handlers.conversation_handlers import build_performance_summary, publish_performance_summary
+from handlers.conversation_handlers import build_performance_summary, clean_stage_size, publish_performance_summary
 from services.date_parser import parse_and_format_dates
-from services.google_sheets import get_gspread_sheet, get_cached_records, get_cached_values, invalidate_sheet_cache, is_main_admin, get_all_perf_performers
+from services.google_sheets import get_gspread_sheet, get_cached_records, get_cached_values, invalidate_sheet_cache, is_main_admin, get_all_perf_performers, build_perf_row, perf_header
 from services.alerts import who
 from utils.constants import (
-    WAITING_TOPIC_TITLE, PERF_EVENT_NAME, PERF_REHEARSAL, PERF_DATE, PERF_LOCATION, PERF_OTHER_INFO,
+    WAITING_TOPIC_TITLE, PERF_EVENT_NAME, PERF_REHEARSAL, PERF_DATE, PERF_LOCATION, PERF_STAGE_SIZE, PERF_OTHER_INFO,
     OTHERS_DATE,
 )
 
@@ -110,6 +110,8 @@ def _build_progress_tracker(ud: dict) -> str:
         lines.append(f"✅ *Perf Date:* {p_formatted}")
     if ud.get("temp_location"):
         lines.append(f"✅ *Location:* {ud['temp_location']}")
+    if ud.get("temp_stage_size"):
+        lines.append(f"✅ *Stage Size:* {ud['temp_stage_size']}")
     if ud.get("temp_other_info"):
         lines.append(f"✅ *Other Info:* {ud['temp_other_info']}")
     lines.append("—" * 15)
@@ -121,6 +123,27 @@ def _get_back_keyboard(field_to_clear: str | None) -> InlineKeyboardMarkup:
         buttons.append([InlineKeyboardButton("🔙 Edit Previous Step", callback_data=f"PERF_RESET|{field_to_clear}")])
     buttons.append([InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")])
     return InlineKeyboardMarkup(buttons)
+
+def _stage_size_step(ud: dict) -> tuple[str, InlineKeyboardMarkup]:
+    prompt = (
+        f"{_build_progress_tracker(ud)}📐 *Step 6/7: Stage Size Requirement*\n"
+        "What stage size is required?\n\n*Example:* `10m x 8m`"
+    )
+    return prompt, InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏭ Skip (No Stage Size)", callback_data="SKIP_PERF_FIELD|stage_size")],
+        [InlineKeyboardButton("🔙 Back to Location Entry", callback_data="PERF_RESET|temp_location")],
+        [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")],
+    ])
+
+
+def _other_info_step(ud: dict) -> tuple[str, InlineKeyboardMarkup]:
+    prompt = f"{_build_progress_tracker(ud)}📝 *Step 7/7: Other Info*\nAny additional info?"
+    return prompt, InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏭ Skip (No Additional Info)", callback_data="SKIP_PERF_FIELD|other_info")],
+        [InlineKeyboardButton("🔙 Back to Stage Size Entry", callback_data="PERF_RESET|temp_stage_size")],
+        [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")],
+    ])
+
 
 async def _render_step(message, prompt: str, reply_markup: InlineKeyboardMarkup) -> None:
     from telegram.ext import CallbackContext
@@ -169,7 +192,8 @@ async def _show_perf_summary(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     summary_card = build_performance_summary(
         event_name=event_name, rehearsal_date=rehearsal,
-        perf_date=perf_date, location=location, other_info=other_info
+        perf_date=perf_date, location=location, other_info=other_info,
+        stage_size=ud.get("temp_stage_size", "-")
     )
     
     prompt_text = (
@@ -189,8 +213,9 @@ async def _show_perf_summary(update: Update, context: ContextTypes.DEFAULT_TYPE)
         ],
         [
             InlineKeyboardButton("✏️ Edit Location", callback_data="PERF_RESET|temp_location"),
-            InlineKeyboardButton("✏️ Edit Other Info", callback_data="PERF_RESET|temp_other_info")
+            InlineKeyboardButton("✏️ Edit Stage Size", callback_data="PERF_RESET|temp_stage_size")
         ],
+        [InlineKeyboardButton("✏️ Edit Other Info", callback_data="PERF_RESET|temp_other_info")],
         [
             InlineKeyboardButton("✅ CONFIRM & PUBLISH FORUM TOPIC", callback_data="CONFIRM_NEW_PERF")
         ],
@@ -381,7 +406,7 @@ async def handle_private_command(update: Update, context: ContextTypes.DEFAULT_T
         context.user_data["dm_state"] = PERF_REHEARSAL
         tracker = _build_progress_tracker(context.user_data)
         prompt = (
-            f"{tracker}📅 *Step 3/6: Rehearsal Date & Time*\n\n"
+            f"{tracker}📅 *Step 3/7: Rehearsal Date & Time*\n\n"
             f"*Examples:*\n"
             f"• `31 aug, 9pm`\n"
             f"• `31 aug, 7pm 9pm`\n"
@@ -445,7 +470,7 @@ async def handle_private_command(update: Update, context: ContextTypes.DEFAULT_T
         context.user_data["dm_state"] = PERF_DATE
         tracker = _build_progress_tracker(context.user_data)
         prompt = (
-            f"{tracker}📅 *Step 4/6: Performance Date & Time*\n\n"
+            f"{tracker}📅 *Step 4/7: Performance Date & Time*\n\n"
             f"*Examples:*\n"
             f"• `31 aug, 9pm`\n"
             f"• `31 aug, 7pm 9pm`\n"
@@ -508,7 +533,7 @@ async def handle_private_command(update: Update, context: ContextTypes.DEFAULT_T
             
         context.user_data["dm_state"] = PERF_LOCATION
         tracker = _build_progress_tracker(context.user_data)
-        prompt = f"{tracker}📌 *Step 5/6: Location*\nWhere is the performance taking place?"
+        prompt = f"{tracker}📌 *Step 5/7: Location*\nWhere is the performance taking place?"
         
         active_dash_id = context.user_data.get("master_dash_id")
         if active_dash_id:
@@ -527,21 +552,32 @@ async def handle_private_command(update: Update, context: ContextTypes.DEFAULT_T
             await _show_perf_summary(update, context)
             return
             
-        context.user_data["dm_state"] = PERF_OTHER_INFO
-        tracker = _build_progress_tracker(context.user_data)
-        prompt = f"{tracker}📝 *Step 6/6: Other Info*\nAny additional info?"
-        
-        keyboard = [
-            [InlineKeyboardButton("⏭ Skip (No Additional Info)", callback_data="SKIP_PERF_FIELD|other_info")],
-            [InlineKeyboardButton("🔙 Back to Location Entry", callback_data="PERF_RESET|temp_location")],
-            [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")]
-        ]
-        
+        context.user_data["dm_state"] = PERF_STAGE_SIZE
+        prompt, markup = _stage_size_step(context.user_data)
         active_dash_id = context.user_data.get("master_dash_id")
         if active_dash_id:
-            await context.bot.edit_message_text(chat_id=message.chat.id, message_id=active_dash_id, text=prompt, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+            await context.bot.edit_message_text(chat_id=message.chat.id, message_id=active_dash_id, text=prompt, reply_markup=markup, parse_mode="Markdown")
             return
-        await _render_step(message, prompt, InlineKeyboardMarkup(keyboard))
+        await _render_step(message, prompt, markup)
+        return
+
+    if state == PERF_STAGE_SIZE:
+        context.user_data["temp_stage_size"] = clean_stage_size(text)
+        try: await message.delete()
+        except Exception: pass
+
+        if is_summary_mode or "temp_other_info" in context.user_data:
+            context.user_data["dm_state"] = None
+            await _show_perf_summary(update, context)
+            return
+
+        context.user_data["dm_state"] = PERF_OTHER_INFO
+        prompt, markup = _other_info_step(context.user_data)
+        active_dash_id = context.user_data.get("master_dash_id")
+        if active_dash_id:
+            await context.bot.edit_message_text(chat_id=message.chat.id, message_id=active_dash_id, text=prompt, reply_markup=markup, parse_mode="Markdown")
+            return
+        await _render_step(message, prompt, markup)
         return
 
     if state == PERF_OTHER_INFO:
@@ -700,6 +736,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
             "temp_rehearsal": (PERF_REHEARSAL, "✏️ *Updating Rehearsal Date & Time*\nEnter scheduling details below:"),
             "temp_perf_date": (PERF_DATE, "✏️ *Updating Performance Date & Time*\nEnter scheduling details below:"),
             "temp_location": (PERF_LOCATION, "✏️ *Updating Location*\nEnter localized arena info below:"),
+            "temp_stage_size": (PERF_STAGE_SIZE, "✏️ *Updating Stage Size Requirement*\nEnter the required stage size below, e.g. `10m x 8m`:"),
             "temp_other_info": (PERF_OTHER_INFO, "✏️ *Updating Other Info*\nEnter additional remarks below:")
         }
         if field_to_clear in state_map:
@@ -713,7 +750,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
                 return
                 
             tracker = _build_progress_tracker(context.user_data)
-            back_maps = {PERF_EVENT_NAME: "temp_event_type", PERF_REHEARSAL: "temp_event_name", PERF_DATE: "temp_rehearsal", PERF_LOCATION: "temp_perf_date", PERF_OTHER_INFO: "temp_location"}
+            back_maps = {PERF_EVENT_NAME: "temp_event_type", PERF_REHEARSAL: "temp_event_name", PERF_DATE: "temp_rehearsal", PERF_LOCATION: "temp_perf_date", PERF_STAGE_SIZE: "temp_location", PERF_OTHER_INFO: "temp_stage_size"}
             
             prompt_header = f"{tracker}{text_prompt}"
             if context.user_data.get("in_summary_mode"):
@@ -753,6 +790,12 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
                     [InlineKeyboardButton("🔙 Edit Previous Step", callback_data=f"PERF_RESET|{back_maps.get(target_state)}")],
                     [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")],
                 ])
+            elif target_state == PERF_STAGE_SIZE:
+                step_markup = InlineKeyboardMarkup([
+                    [InlineKeyboardButton("⏭ Skip (No Stage Size)", callback_data="SKIP_PERF_FIELD|stage_size")],
+                    [InlineKeyboardButton("🔙 Edit Previous Step", callback_data=f"PERF_RESET|{back_maps.get(target_state)}")],
+                    [InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")],
+                ])
             else:
                 step_markup = _get_back_keyboard(back_maps.get(target_state))
 
@@ -765,7 +808,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
         if selected_type == "PERF":
             keyboard = [[InlineKeyboardButton(label, callback_data=f"PERF_EVENT_TYPE|{value}")] for label, value in PERF_EVENT_TYPES]
             keyboard.append([InlineKeyboardButton("🔙 Back to Type Selection", callback_data="DASH_VIEW|LAUNCH_NEW")])
-            await query.edit_message_text("🎭 *New PERF Topic*\n\n*Step 1/6: Event Type*\nIs this External or Internal?", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+            await query.edit_message_text("🎭 *New PERF Topic*\n\n*Step 1/7: Event Type*\nIs this External or Internal?", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
             return
             
         context.user_data["dm_state"] = WAITING_TOPIC_TITLE
@@ -782,7 +825,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
             
         context.user_data["dm_state"] = PERF_EVENT_NAME
         tracker = _build_progress_tracker(context.user_data)
-        await query.edit_message_text(f"{tracker}📍 *Step 2/6: Event Name*\nWhat is the name of this performance?", reply_markup=_get_back_keyboard("temp_event_type"), parse_mode="Markdown")
+        await query.edit_message_text(f"{tracker}📍 *Step 2/7: Event Name*\nWhat is the name of this performance?", reply_markup=_get_back_keyboard("temp_event_type"), parse_mode="Markdown")
         return
 
     if data.startswith("SKIP_PERF_FIELD|"):
@@ -802,7 +845,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
             context.user_data["dm_state"] = PERF_DATE
             tracker = _build_progress_tracker(context.user_data)
             prompt = (
-                f"{tracker}📅 *Step 4/6: Performance Date & Time*\n\n"
+                f"{tracker}📅 *Step 4/7: Performance Date & Time*\n\n"
                 f"*Examples:*\n"
                 f"• `31 aug, 9pm`\n"
                 f"• `31 aug, 7pm 9pm`\n"
@@ -826,8 +869,18 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
 
             context.user_data["dm_state"] = PERF_LOCATION
             tracker = _build_progress_tracker(context.user_data)
-            prompt = f"{tracker}📌 *Step 5/6: Location*\nWhere is the performance taking place?"
+            prompt = f"{tracker}📌 *Step 5/7: Location*\nWhere is the performance taking place?"
             await query.edit_message_text(text=prompt, reply_markup=_get_back_keyboard("temp_perf_date"), parse_mode="Markdown")
+        elif field == "stage_size":
+            context.user_data["temp_stage_size"] = "-"
+            if context.user_data.get("in_summary_mode") or "temp_other_info" in context.user_data:
+                context.user_data["dm_state"] = None
+                await _show_perf_summary(update, context)
+                return
+
+            context.user_data["dm_state"] = PERF_OTHER_INFO
+            prompt, markup = _other_info_step(context.user_data)
+            await query.edit_message_text(text=prompt, reply_markup=markup, parse_mode="Markdown")
         elif field == "other_info":
             context.user_data["temp_other_info"] = "-"
             context.user_data["dm_state"] = None
@@ -866,6 +919,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
         perf_date = ud.get("temp_perf_date", "")
         location = ud.get("temp_location", "")
         other_info = ud.get("temp_other_info", "")
+        stage_size = ud.get("temp_stage_size", "-")
         title = f"PERF - {event_name}"
 
         if not event_name or not perf_date or not location:
@@ -875,6 +929,23 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
         context.user_data["creation_completed"] = True
         await query.edit_message_text("⏳ Processing: Building forum channels and updating sheet logs...")
         
+        details = {
+            "EVENT TYPE": event_type, "EVENT NAME": event_name,
+            "REHEARSAL DATE | TIME": rehearsal_date, "PERF DATE | TIME": perf_date,
+            "LOCATION": location, "STAGE SIZE": stage_size, "OTHER INFO": other_info,
+        }
+        # Check the sheet can take the row BEFORE creating a topic, so a missing
+        # column can't leave a topic behind with no row.
+        try:
+            sheet = get_gspread_sheet()
+            header = perf_header(sheet)
+            build_perf_row(header, {"THREAD ID": "", **details})
+        except Exception as e:
+            print(f"[ERROR] perf: sheet check failed - {who(update)}: {e}")
+            context.user_data["creation_completed"] = False
+            await query.edit_message_text(f"❌ Sheet check failure: {e}", reply_markup=_dashboard_back_keyboard())
+            return
+
         try:
             topic = await context.bot.create_forum_topic(chat_id=CHAT_ID, name=title)
             thread_id = topic.message_thread_id
@@ -886,8 +957,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
             return
 
         try:
-            sheet = get_gspread_sheet()
-            sheet.append_row([thread_id, event_type, event_name, rehearsal_date, perf_date, location, other_info, "", "", ""], value_input_option="USER_ENTERED")
+            sheet.append_row(build_perf_row(header, {"THREAD ID": thread_id, **details}), value_input_option="USER_ENTERED")
             invalidate_sheet_cache(tab_name=SHEET_TAB_NAME)
         except Exception as e:
             print(f"[ERROR] perf: sheet write failed - {who(update)}: {e}")
@@ -896,7 +966,7 @@ async def handle_confirm_new_perf(update: Update, context: ContextTypes.DEFAULT_
 
         try:
             group_data = context.application.bot_data.setdefault("group_chat_data", {}).setdefault(CHAT_ID, {})
-            await publish_performance_summary(bot=context.bot, chat_data_store=group_data, sheet=sheet, chat_id=CHAT_ID, thread_id=thread_id, event_name=event_name, rehearsal_date=rehearsal_date, perf_date=perf_date, location=location, other_info=other_info)
+            await publish_performance_summary(bot=context.bot, chat_data_store=group_data, sheet=sheet, chat_id=CHAT_ID, thread_id=thread_id, event_name=event_name, rehearsal_date=rehearsal_date, perf_date=perf_date, location=location, other_info=other_info, stage_size=stage_size)
         except Exception: pass
 
         from handlers.timeline_handlers import refresh_timeline_soon

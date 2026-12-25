@@ -1,8 +1,8 @@
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from utils.decorators import admin_only
-from services.google_sheets import get_gspread_sheet, get_attendance_ws, get_cached_records, invalidate_sheet_cache
-from config import sg_tz, CHAT_ID, ADMIN_DM_USER_IDS, SHEET_COLUMNS, SHEET_TAB_NAME
+from services.google_sheets import get_gspread_sheet, get_attendance_ws, get_cached_records, invalidate_sheet_cache, perf_column, perf_header
+from config import sg_tz, CHAT_ID, ADMIN_DM_USER_IDS, SHEET_TAB_NAME
 from datetime import datetime, timedelta
 from handlers.private_handlers import DASHBOARD_TEXT, _dashboard_keyboard, _dashboard_back_keyboard
 import re
@@ -530,7 +530,8 @@ async def handle_remind_escrow_callback(update: Update, context: ContextTypes.DE
         return
 
     sheet = get_gspread_sheet()
-    status_col = SHEET_COLUMNS.index("STATUS") + 1
+    header = perf_header(sheet)
+    status_col = perf_column(header, "STATUS")
     sheet.update_cell(row_number, status_col, "ACCEPTED")
     invalidate_sheet_cache(tab_name=SHEET_TAB_NAME)
 
@@ -539,9 +540,9 @@ async def handle_remind_escrow_callback(update: Update, context: ContextTypes.DE
     refresh_timeline_soon(context.bot)
 
     updated_row = sheet.row_values(row_number)
-    while len(updated_row) < len(SHEET_COLUMNS):
+    while len(updated_row) < len(header):
         updated_row.append("")
-    row_data = dict(zip(SHEET_COLUMNS, updated_row))
+    row_data = dict(zip(header, updated_row))
     
     event_name = row_data.get("EVENT NAME", "Unnamed Event")
     perf_cell = row_data.get("PERF DATE | TIME", "").strip()

@@ -6,7 +6,7 @@ from services.google_sheets import (
     set_attendance, is_training_poll_id, get_gspread_sheet, invalidate_sheet_cache,
     format_training_poll_ref,
 )
-from config import sg_tz, TOPIC_VOTING_ID, SHEET_COLUMNS
+from config import sg_tz, TOPIC_VOTING_ID
 from datetime import datetime
 import threading
 import asyncio
@@ -55,7 +55,9 @@ async def send_interest_poll(bot, chat_id, thread_id, sheet):
     global active_polls, interest_votes
     try:
         # Get all rows in the sheet
+        from services.google_sheets import perf_column
         all_rows = sheet.get_all_values()
+        header = [h.strip() for h in all_rows[0]] if all_rows else []
 
         # Find the row where column 1 matches the thread_id
         matched_row = None
@@ -69,13 +71,13 @@ async def send_interest_poll(bot, chat_id, thread_id, sheet):
             return None
 
         # ✅ Check STATUS before sending poll
-        status_col_index = SHEET_COLUMNS.index("STATUS")
+        status_col_index = perf_column(header, "STATUS") - 1
         if len(matched_row) > status_col_index and matched_row[status_col_index].strip():
             print(f"[SKIPPED] Interest poll not sent. STATUS is {matched_row[status_col_index]}")
             return None
 
-        # Extract PERF DATE | TIME (index 4 in new schema)
-        perf_date_col = SHEET_COLUMNS.index("PERF DATE | TIME")
+        # Extract PERF DATE | TIME
+        perf_date_col = perf_column(header, "PERF DATE | TIME") - 1
         raw_date_str = matched_row[perf_date_col].strip() if len(matched_row) > perf_date_col else ''
         if not raw_date_str:
             print(f"[WARN] No date data for thread_id {thread_id}")

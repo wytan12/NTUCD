@@ -112,7 +112,7 @@ telegram-bot/
 | `JOIN_CONTACT_ADMIN_ID` | Last-resort "contact our admin" Tele ID for the join flow |
 | `WELCOME_TEA_LINK_KEYWORD` | `"tea"` — still defined, but the keyword route in `join_request_handler` is **commented out**; routing now uses chat id + links stored in the WELCOME TEA sheet settings |
 | `sg_tz` | Singapore timezone object |
-| `SHEET_COLUMNS` | **10 columns** — includes `SUMMARY MSG ID`, the pinned-summary message id used to delete/replace the old pin |
+| `SHEET_COLUMNS` | **11 columns** — includes `SUMMARY MSG ID`, the pinned-summary message id used to delete/replace the old pin. Reference list only: PERF writes find columns by header (`perf_column` / `build_perf_row` in google_sheets.py), so the sheet order may change but header names may not |
 
 > There is **no** `WELCOME_TEA_EVENT_DATE` / `*_DAYS_BEFORE` / `*_TIME` config any
 > more — every Welcome Tea date/time lives in the WELCOME TEA sheet tab, so admins
@@ -124,11 +124,14 @@ telegram-bot/
 ## Google Sheets Schema
 
 ### `PERF` tab
-Columns: `THREAD ID | EVENT TYPE | EVENT NAME | REHEARSAL DATE | TIME | PERF DATE | TIME | LOCATION | OTHER INFO | REMUNATION | STATUS | SUMMARY MSG ID`
+Columns: `THREAD ID | EVENT TYPE | EVENT NAME | REHEARSAL DATE | TIME | PERF DATE | TIME | LOCATION | STAGE SIZE | OTHER INFO | REMUNERATION | STATUS | SUMMARY MSG ID`
 
 - Each row = one performance forum topic
 - `EVENT TYPE`: `EXT` or `INT` — stored but **not shown** in the pinned summary
 - `PERF DATE | TIME` may be `TBD` (the wizard's Skip button)
+- `STAGE SIZE`: free-text stage requirement, `-` when skipped; shown in the pinned
+  summary (after Location) only when filled. Formatted as plain text in the sheet so
+  `10-8` can't become a date
 - `STATUS`: blank (pending) → `ACCEPTED` or `REJECTED`
 - `SUMMARY MSG ID`: message id of the current pinned summary; `publish_performance_summary`
   unpins/deletes the old message and stores the new id here
@@ -145,6 +148,11 @@ Grid layout (names resolved from `MEMBER INFO AY26/27`):
 - **Col B** `Tabulation` is a sheet-side formula — the bot only *reads* it (to sort members most-frequent-first).
 - **Row 1** stores **`poll_id|message_id`** (`format_training_poll_ref`), so the
   Modify-a-Date flow can delete or close the superseded poll message in the Voting topic.
+  A **multi-date poll** (📨 Send Poll with several dates ticked) writes
+  `poll_id|message_id|n` into each covered column, `n` = that date's option index;
+  `set_attendance` writes `1`/blank into every column sharing the poll id from the
+  voter's picked options. Modify-a-Date leaves a shared poll open (it only drops
+  that column's ref).
 - New date columns go into the **first empty slot from col D** (a `Tabulation`/analysis
   column may safely live to the right of the date region).
 - Training dates accept flexible formats: `12/8`, `12/8/26`, `12 Aug`, `12 Aug 2025` (`parse_sheet_date`).
@@ -309,7 +317,15 @@ Notes that bite:
 > `docs/superpowers/specs/2026-09-10-costume-item-colour-identity-design.md`.
 
 ### `OTHERS` tab
-`THREAD ID | EVENT NAME` — one row per OTHERS (bonding/misc) topic.
+`THREAD ID | EVENT NAME | EVENT DATE | TIME` — one row per OTHERS (bonding/misc)
+topic. The date (col C) is **optional**, same `DD Mon YYYY  H:MM AM/PM` lines as
+PERF, written `RAW` so Sheets can't turn it into a date serial; it places the
+topic on the 🗓 timeline. Hand-typed values are normalised on read
+(`normalize_date_cell`): `15 Dec`, `15 December, 7pm`, `15/12`, `15/12/26` all
+work (day first); a **missing year takes the nearest-to-today year**, so
+`15 Nov` typed on 28 Nov is a past event, not next November. Blank = listed after the dated events. Older rows have
+no date — fill col C by hand (there is no Edit flow for OTHERS). The C1 header
+is written automatically on the next OTHERS creation if missing.
 
 ### `STANDARD TOPIC Rules` tab — effectively retired
 `append_standard_topic_to_sheet` and the `TOGGLE_RULE|`/`CONFIRM_STANDARD`
@@ -562,16 +578,19 @@ on the spot and sent the link.
 ### Performance Topic Lifecycle
 1. **Create** (MAIN admins only — both the Cockpit button and every creation
    callback check `is_main_admin`): Cockpit → 🎪 New Topic → PERF or OTHERS.
-   - **PERF** — 6-step wizard in a single edited bubble with a live progress
+   - **PERF** — 7-step wizard in a single edited bubble with a live progress
      tracker: ① EXT/INT ② Event Name ③ Rehearsal Date & Time (**Skip** ⇒ `-`)
-     ④ Performance Date & Time (**Skip** ⇒ `TBD`) ⑤ Location ⑥ Other Info
+     ④ Performance Date & Time (**Skip** ⇒ `TBD`) ⑤ Location ⑥ Stage Size
+     (**Skip** ⇒ `-`) ⑦ Other Info
      (**Skip** ⇒ `-`) → summary preview with **per-field ✏️ Edit buttons**
      (summary mode returns straight to the preview after an edit) → CONFIRM
-     creates topic `PERF - {name}`, appends the sheet row (10 cols), posts +
+     creates topic `PERF - {name}`, appends the sheet row (11 cols), posts +
      pins the summary. Parse errors re-render in place with the previous value
      in a tap-to-copy code block.
-   - **OTHERS** — title → confirm → topic created, row appended to `OTHERS`,
-     thread id added to `OTHERS_THREAD_IDS` + `initialized_topics`.
+   - **OTHERS** — title → optional date (state `OTHERS_DATE`, **Skip** ⇒ no
+     date) → confirm → topic created, row appended to `OTHERS` (with the date),
+     thread id added to `OTHERS_THREAD_IDS` + `initialized_topics`, timeline
+     refreshed.
 2. **Status**: there is **no `/confirmation` command any more**. STATUS is
    changed via 🛠️ Edit Performance (ACCEPTED / REJECTED / PENDING buttons) or the
    remind-portal escrow (below). Setting REJECTED on a future-dated event posts a
@@ -600,6 +619,55 @@ on the spot and sent the link.
    performances are blocked. The bubble switches to text-capture mode
    (`modify_field = "ANNOUNCEMENT_TEXT_CAPTURE"`); the typed message is deleted
    from the DM and forwarded verbatim (Markdown) to the target thread.
+
+### 📢 NTUFD Updates topic (`timeline_handlers.py`)
+A bot-owned, **closed** forum topic (`📢 NTUFD Updates`, renamed from
+`📅 Upcoming Performances` by `ensure_updates_topic_name` on the daily/boot
+run) holding ONE pinned HTML message, the **🗓 NTUFD TIMELINE**: every
+non-REJECTED PERF row (🎭) **and every OTHERS row (☕)** whose last date is today
+or later, merged and sorted by date — undated last, PERF `Date TBD` before
+undated OTHERS. Only PERF rows are ever archived/closed by the bot; OTHERS
+topics are left open (and stay listed while they have an upcoming date).
+**Status is not shown** (pending and ACCEPTED look the same; only REJECTED is
+filtered out). Events sit under **month headers** of their next date
+(`━━ DECEMBER 2026 ━━`, undated last under `DATE TBD`), each as one
+**collapsed card** (`<blockquote expandable>`): line 1 = name · next show
+date; then **every upcoming show date + time** (`🗓`, countdown on the next
+one only), the location, and **last the upcoming 🥁 rehearsals**
+(`schedule_entries`; year shown only when it differs from the card's month
+header). Telegram shows a card's first
+lines and expands the rest per member on tap. Collapsed text still counts
+toward Telegram's 4096 cap, so `build_timeline` drops events off the end (→ `+ n
+more further out`) until the message fits 4000 chars. Each **URL button** (`t.me/c/<chat>/<thread>`) opens
+its topic. URL buttons send no callback, so the global button gate never sees
+them. Members can read/tap but not post (closed topic; the bot is admin).
+- The bot **creates the topic itself** on first publish and **edits the message
+  in place** afterwards (no notification). Message deleted → reposts + pins;
+  topic deleted → recreates it.
+- Refreshed (fire-and-forget `refresh_timeline_soon`) after both New Topic wizards (PERF and OTHERS),
+  every Edit Performance 💾 save, and the remind-escrow approval; plus
+  `timeline_daily_job` at **01:00 SGT** (early enough that a morning show already
+  reads "today") and **20 s after boot**.
+- The daily job also **archives finished PERF topics**: renames to
+  `✔️ <name> (15 Nov)` (`❌` if REJECTED) and closes them. Edit Performance
+  renames go through `sync_topic_after_edit`, so an archived topic keeps that
+  name, and one whose date moves back to the future is reopened as `PERF - …`.
+- **Edits never notify.** Creating a PERF/OTHERS topic only refreshes the
+  timeline silently — no notice is posted. The topic's one notifying message:
+  - **Monthly attendance rate** — `monthly_attendance_job`, 1st of the month
+    09:05 SGT (`run_monthly`): the same list as the Cockpit 📈 Attendance Rate
+    panel (both use `utils.helpers.attendance_rate_summary` /
+    `attendance_rate_lines`), every active member by name, HTML-escaped. No
+    page buttons (non-admin taps hit the global button gate, and paging a
+    shared message would page it for everyone) — instead **each category is a
+    collapsed `<blockquote expandable>`** headed `Senior · Undergrad (SU) · 24 ·
+    avg 76%`, so the post stays short and each member expands only what they
+    want. Blocks are packed whole into ≤3800-char messages (`pack_blocks`;
+    tags never straddle two messages); only the first message notifies.
+- State lives in the auto-created **`BOT SETTINGS`** tab (`KEY | VALUE`), keys
+  suffixed `|<CHAT_ID>`: `TIMELINE_THREAD_ID`, `TIMELINE_MSG_ID`,
+  `ARCHIVED_TOPIC_IDS` (comma list). Not in `bot_data.pkl` — a lost message id
+  would mean duplicate timelines. Clear a key and restart to force a rebuild.
 
 ### Attendance (Cockpit → ✅ Take Attendance)
 Top-level category menu: **🏋️ Regular Training** vs **🎭 Performance**, tracked in
@@ -659,8 +727,7 @@ the thread id is in `initialized_topics` (bot-created; PERF + OTHERS ids are
 loaded into it at startup) **or the creator is a MAIN admin** (their manual topic
 is permitted and cached). All other group traffic is completely untouched — no
 command-word matching, no per-thread permission rules (the old rule cache is
-gone). A superseded inline role-lookup block survives behind `if False and …` and
-never executes.
+gone).
 
 ---
 
@@ -814,7 +881,7 @@ property, so an edit to any tab refreshes every tab's cache for that spreadsheet
 
 ### Editable fields (`Edit Performance`)
 `EVENT TYPE` (EXT/INT buttons), `EVENT NAME`, `REHEARSAL DATE | TIME`,
-`PERF DATE | TIME`, `LOCATION`, `OTHER INFO`, `REMUNATION`, `STATUS`
+`PERF DATE | TIME`, `LOCATION`, `STAGE SIZE`, `OTHER INFO`, `REMUNERATION`, `STATUS`
 (ACCEPTED/REJECTED/PENDING buttons). Date fields use the comma format and show
 the previous value in a tap-to-copy block; `-` clears a date field. All edits
 are **staged** until 💾 Save & Push Updates (see lifecycle §4).
@@ -894,8 +961,6 @@ Each line = **one date**, comma-separated from its time(s):
   routed to `admin_handlers` instead. `private_handlers.initiate_announce_portal_via_dm`
   is likewise shadowed by the `admin_handlers` version everywhere except the
   `ANNOUNCE_BACK_MAPPED` path.
-- **Dead code block** in `message_handlers.handle_message`: an inline role lookup
-  guarded by `if False and …`, superseded by the `is_main_admin()` check above it.
 - **Unwired / legacy functions**: `handle_welcome_tea_qr`,
   `mark_welcome_tea_setting_sent`, `append_standard_topic_to_sheet`,
   `send_interest_poll`, `record_training_poll`, `ensure_attendance_headers`,

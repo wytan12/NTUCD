@@ -75,9 +75,11 @@ WELCOME_TEA_STATUS_STILL_COMING = "STILL_COMING"
 # Timezone
 sg_tz = pytz.timezone("Asia/Singapore")
 
-# Sheet Columns
+# PERF tab columns. Writes find each column by its header in row 1
+# (perf_column / build_perf_row), so the sheet's order is free to change;
+# the header names are not.
 SHEET_COLUMNS = ["THREAD ID", "EVENT TYPE", "EVENT NAME", "REHEARSAL DATE | TIME", "PERF DATE | TIME", "LOCATION",
-                 "OTHER INFO", "REMUNERATION", "STATUS", "SUMMARY MSG ID"]
+                 "STAGE SIZE", "OTHER INFO", "REMUNERATION", "STATUS", "SUMMARY MSG ID"]
 
 # --- Admin tiers (role-driven from MEMBER INFO Role/Position + Tele ID) ---
 # MAIN admins: dashboard access + receive every admin alert/reminder DM.

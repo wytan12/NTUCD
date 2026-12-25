@@ -119,6 +119,25 @@ def _trusted(cached, force, trust_cache):
             and time.monotonic() - cached.get("at", 0) < _TRUSTED_CACHE_TTL_SECONDS)
 
 
+def perf_header(sheet) -> list[str]:
+    """Row 1 of the PERF tab, read live so a moved column is never missed."""
+    return [str(h).strip() for h in sheet.row_values(1)]
+
+
+def perf_column(header: list[str], name: str) -> int:
+    """1-based column of `name`; raises rather than write to a wrong column."""
+    if name not in header:
+        raise ValueError(f"PERF tab has no '{name}' column")
+    return header.index(name) + 1
+
+
+def build_perf_row(header: list[str], values: dict) -> list:
+    """Lay `values` ({column name: value}) out in the sheet's own column order."""
+    for name in values:
+        perf_column(header, name)
+    return [values.get(name, "") for name in header]
+
+
 def get_cached_records(sheet_name=SHEET_NAME, tab_name=SHEET_TAB_NAME, force=False,
                        trust_cache=False):
     """`get_all_records()` guarded by a Drive modifiedTime freshness check.

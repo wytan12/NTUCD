@@ -12,6 +12,7 @@ PERF_DATE = 56
 PERF_LOCATION = 57
 PERF_OTHER_INFO = 58
 OTHERS_DATE = 59
+PERF_STAGE_SIZE = 60
 
 # Global state tracking
 initialized_topics = set()

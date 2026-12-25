@@ -4,10 +4,10 @@ from telegram.error import BadRequest
 import asyncio
 
 from utils.constants import MODIFY_VALUE
-from config import SHEET_COLUMNS, CHAT_ID, SHEET_TAB_NAME
-from services.google_sheets import get_gspread_sheet, get_cached_records, invalidate_sheet_cache
+from config import CHAT_ID, SHEET_TAB_NAME
+from services.google_sheets import get_gspread_sheet, get_cached_records, invalidate_sheet_cache, perf_column, perf_header
 from services.date_parser import parse_and_format_dates
-from handlers.conversation_handlers import build_performance_summary, publish_performance_summary
+from handlers.conversation_handlers import build_performance_summary, clean_stage_size, publish_performance_summary
 
 # Maps sheet column names to short callback-safe aliases
 FIELD_ALIAS_MAP = {
@@ -16,6 +16,7 @@ FIELD_ALIAS_MAP = {
     "REHEARSAL DATE | TIME": "REHEARSAL_DATE",
     "PERF DATE | TIME": "PERF_DATE",
     "LOCATION": "LOCATION",
+    "STAGE SIZE": "STAGE_SIZE",
     "OTHER INFO": "OTHER_INFO",
     "REMUNERATION": "REMUNERATION",
     "STATUS": "STATUS",
@@ -89,6 +90,7 @@ async def initiate_modify_via_dm(
             perf_date=row.get("PERF DATE | TIME", "TBD"),
             location=row.get("LOCATION", "TBD"),
             other_info=row.get("OTHER INFO", "-"),
+            stage_size=row.get("STAGE SIZE", ""),
         )
     )
 
@@ -113,7 +115,7 @@ async def initiate_modify_via_dm(
         f"_Select a field below to modify. Changes won't go live until you save._"
     )
 
-    # 8-Button Grid + Save + Back to N-1
+    # 9-Button Grid + Save + Back to N-1
     keyboard = [
         [
             InlineKeyboardButton("🏷️ Event Type", callback_data=f"MODIFY|EVENT_TYPE|{thread_id}"),
@@ -125,8 +127,9 @@ async def initiate_modify_via_dm(
         ],
         [
             InlineKeyboardButton("📍 Location", callback_data=f"MODIFY|LOCATION|{thread_id}"),
-            InlineKeyboardButton("ℹ️ Other Info", callback_data=f"MODIFY|OTHER_INFO|{thread_id}")
+            InlineKeyboardButton("📐 Stage Size", callback_data=f"MODIFY|STAGE_SIZE|{thread_id}")
         ],
+        [InlineKeyboardButton("ℹ️ Other Info", callback_data=f"MODIFY|OTHER_INFO|{thread_id}")],
         [
             InlineKeyboardButton("💰 Remuneration", callback_data=f"MODIFY|REMUNERATION|{thread_id}"),
             InlineKeyboardButton("🚥 Status", callback_data=f"MODIFY|STATUS|{thread_id}")
@@ -217,8 +220,10 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
         updated_row.update(pending_edits)
 
         try:
-            for edit_field, edit_value in pending_edits.items():
-                col_index = SHEET_COLUMNS.index(edit_field) + 1
+            header = perf_header(sheet)
+            # Resolve every column first, so a missing one fails before any write.
+            targets = [(perf_column(header, f), v) for f, v in pending_edits.items()]
+            for col_index, edit_value in targets:
                 sheet.update_cell(row_number, col_index, edit_value)
             invalidate_sheet_cache(tab_name=SHEET_TAB_NAME)
         except Exception as exc:
@@ -268,7 +273,7 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
                     print(f"Failed to send cancellation notice: {e}")
 
         # 🧠 THE SMART LOGIC GATE & 🔔 NEW FEATURE 2: Bypass Summary for REJECTED
-        public_fields = ["EVENT NAME", "REHEARSAL DATE | TIME", "PERF DATE | TIME", "LOCATION", "OTHER INFO"]
+        public_fields = ["EVENT NAME", "REHEARSAL DATE | TIME", "PERF DATE | TIME", "LOCATION", "STAGE SIZE", "OTHER INFO"]
         public_changed = any(f in pending_edits for f in public_fields)
 
         if public_changed:
@@ -289,6 +294,7 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
                         perf_date=updated_row.get("PERF DATE | TIME", ""),
                         location=updated_row.get("LOCATION", ""),
                         other_info=updated_row.get("OTHER INFO", ""),
+                        stage_size=updated_row.get("STAGE SIZE", ""),
                     )
                     success_msg = f"✅ *Published and pinned the updated summary in the topic!*{rename_warning}"
                 except Exception as exc:
@@ -398,6 +404,12 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
         )
     elif field == "REMUNERATION":
         prompt_text = f"💰 Enter the *Remuneration* details for *{current_event_name}*:\n\n👉 Type your new value below:"
+    elif field == "STAGE SIZE":
+        prompt_text = (
+            f"📐 Enter the *Stage Size Requirement* for *{current_event_name}*:\n\n"
+            "*Example:* `10m x 8m`\n\n"
+            "👉 Type your new value below (or type `-` to clear it)"
+        )
     else:
         prompt_text = f"✏️ Enter the new *{field}* for *{current_event_name}*:\n\n👉 Type your new value below:"
 
@@ -448,6 +460,8 @@ async def apply_modify_value(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if field in DATE_FIELDS and raw_value.strip() != "-":
             formatted = parse_and_format_dates(raw_value)
             normalized_value = "\n".join(formatted)
+        elif field == "STAGE SIZE":
+            normalized_value = clean_stage_size(raw_value)
 
         for key in ["modify_error_msg_id"]:
             msg_id = context.chat_data.pop(key, None)

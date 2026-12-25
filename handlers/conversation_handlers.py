@@ -1,16 +1,24 @@
 from telegram.error import BadRequest
 
 
+def clean_stage_size(text: str) -> str:
+    """`10m*8m` → `10mx8m`: a lone `*` is unbalanced Markdown and Telegram
+    would reject every message that shows the value."""
+    return text.strip().replace("*", "x")
+
+
 def build_performance_summary(
     event_name: str,
     rehearsal_date: str,
     perf_date: str,
     location: str,
     other_info: str,
+    stage_size: str = "",
 ) -> str:
     """Return the formatted pinned performance summary message.
 
     Rehearsal date is omitted from display when it is '-' or blank.
+    Stage size is likewise omitted when '-' or blank (older rows have none).
     Performance date shows 'TBD' when it is 'TBD' or blank (skipped in wizard).
     """
     lines = ["📢 *Performance Opportunity*\n"]
@@ -31,6 +39,10 @@ def build_performance_summary(
 
     lines.append(f"📌 *Location*\n• {location.strip()}\n")
 
+    stage = str(stage_size or "").strip()  # a bare number comes back from Sheets as int
+    if stage and stage != "-":
+        lines.append(f"📐 *Stage Size Requirement*\n• {stage}\n")
+
     info = other_info.strip() if other_info else ""
     lines.append(f"📝 *Other Info*\n{info if info else '-'}")
 
@@ -48,9 +60,10 @@ async def publish_performance_summary(
     perf_date: str,
     location: str,
     other_info: str,
+    stage_size: str = "",
 ):
     """Post or refresh the pinned summary using persistent Google Sheet tracking."""
-    from config import SHEET_COLUMNS
+    from services.google_sheets import perf_column, perf_header
 
     # 1. Look up the row matching this thread ID
     records = sheet.get_all_records()
@@ -82,6 +95,7 @@ async def publish_performance_summary(
         perf_date=perf_date,
         location=location,
         other_info=other_info,
+        stage_size=stage_size,
     )
 
     new_message = await bot.send_message(
@@ -104,7 +118,7 @@ async def publish_performance_summary(
     # 5. Save the new message ID to the sheet for future refresh lookups
     if row_number:
         try:
-            msg_col_idx = SHEET_COLUMNS.index("SUMMARY MSG ID") + 1
+            msg_col_idx = perf_column(perf_header(sheet), "SUMMARY MSG ID")
             sheet.update_cell(row_number, msg_col_idx, str(new_message.message_id))
             print(f"[GSHEET] Saved new summary message ID {new_message.message_id} to row {row_number}")
         except Exception as e:

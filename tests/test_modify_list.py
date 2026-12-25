@@ -29,17 +29,16 @@ def labels(closed=False, records=RECORDS):
 
 def test_main_list_is_upcoming_only_soonest_first():
     assert labels() == [
-        "⏳ 25 Dec · Today", "✅ 12 Feb 2027 · Dorsett", "⏳ 19 Feb 2027 · Chingay",
-        "⏳ TBD · Mining", "📁 Past & Rejected (2)", "🦅 Exit to Cockpit"]
+        "⚙️ Today (6)", "⚙️ Dorsett (4)", "⚙️ Chingay (3)", "⚙️ Mining (2)", "📁 Past & Rejected (2)", "🦅 Exit to Cockpit"]
 
 
 def test_closed_list_keeps_past_and_rejected_reachable():
     assert labels(closed=True) == [
-        "❌ 3 Feb 2027 · NIE", "✅ 4 Aug · Old", "🔙 Back to Upcoming", "🦅 Exit to Cockpit"]
+        "⚙️ NIE (5)", "⚙️ Old (1)", "🔙 Back to Upcoming", "🦅 Exit to Cockpit"]
 
 
 def test_no_closed_button_when_nothing_is_closed():
-    assert labels(records=[RECORDS[1]]) == ["⏳ TBD · Mining", "🦅 Exit to Cockpit"]
+    assert labels(records=[RECORDS[1]]) == ["⚙️ Mining (2)", "🦅 Exit to Cockpit"]
 
 
 def _navigate(target, main_admin):
@@ -91,6 +90,7 @@ def test_reminders_list():
     _, rows = _open("LAUNCH_REMIND")
     assert [cb for _, cb in rows] == [f"MANUAL_REMIND_TID|{t}" for t in UPCOMING_IDS] + [
         "DASH_VIEW|LAUNCH_REMIND_CLOSED", "DASH_VIEW|HOME"]
+    assert rows[0][0] == "📢 Remind: Today (6)"
     text, rows = _open("LAUNCH_REMIND_CLOSED")
     assert "can't be sent" in text
     assert [cb for _, cb in rows] == ["MANUAL_REMIND_TID|5", "MANUAL_REMIND_TID|1",
@@ -103,6 +103,8 @@ def test_broadcast_list_open_to_secondary_admins():
     assert [cb for _, cb in rows] == ["ANNOUNCE_TARGET|0"] + [
         f"ANNOUNCE_TARGET|{t}" for t in UPCOMING_IDS] + [
         "ANNOUNCE_TARGET|9", "DASH_VIEW|LAUNCH_ANNOUNCE_CLOSED", "DASH_VIEW|HOME"]
+    assert [label for label, _ in rows][:2] + [rows[5][0]] == [
+        "💬 Post to: General Chat (Main Channel)", "📣 Post to: Today (6)", "☕ Post to: Bonding (9)"]
     _, rows = _open("LAUNCH_ANNOUNCE_CLOSED", main_admin=False)
     assert [cb for _, cb in rows] == ["ANNOUNCE_TARGET|5", "ANNOUNCE_TARGET|1",
                                       "DASH_VIEW|LAUNCH_ANNOUNCE", "DASH_VIEW|HOME"]

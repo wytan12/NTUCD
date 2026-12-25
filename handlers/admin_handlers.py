@@ -304,7 +304,7 @@ async def initiate_remind_portal_via_dm(update: Update, context: ContextTypes.DE
     if closed:
         prompt_text += "📁 *Past & Rejected Performances*\nReminders can't be sent for these. To use one again, change its date or status in 🛠️ Edit Performance."
     else:
-        prompt_text += "🔔 *Reminders*\nWhich performance would you like to send the checklist reminder to?\n\n✅ Accepted · ⏳ Pending"
+        prompt_text += "🔔 *Manual Reminder Dispatch Center*\nSelect which performance topic thread you want to issue checklist reminders into:"
 
     try:
         from services.google_sheets import get_cached_records
@@ -331,7 +331,8 @@ async def initiate_remind_portal_via_dm(update: Update, context: ContextTypes.DE
             return
 
         rows, nav = perf_picker_rows(records, datetime.now(sg_tz).date(),
-                                     callback="MANUAL_REMIND_TID", view="LAUNCH_REMIND", closed=closed)
+                                     prefix="📢 Remind:", callback="MANUAL_REMIND_TID",
+                                     view="LAUNCH_REMIND", closed=closed)
         markup = InlineKeyboardMarkup(rows + nav)
 
         # 🎯 FORCE IN-PLACE SINGLE BUBBLE ALWAYS
@@ -564,21 +565,22 @@ async def initiate_announce_portal_via_dm(update: Update, context: ContextTypes.
     if closed:
         prompt_text += "📁 *Past & Rejected Performances*\nAnnouncements can't be posted to these. To use one again, change its date or status in 🛠️ Edit Performance."
     else:
-        prompt_text += "📣 *Broadcast*\nWhere would you like to post your announcement?\n\n✅ Accepted · ⏳ Pending · ☕ Others"
+        prompt_text += "📢 *Broadcast Announcement Center*\nSelect which active topic thread channel you want to broadcast an official announcement into:"
 
     try:
         sheet = get_gspread_sheet()
         records = sheet.get_all_records()
         rows, nav = perf_picker_rows(records, datetime.now(sg_tz).date(),
-                                     callback="ANNOUNCE_TARGET", view="LAUNCH_ANNOUNCE", closed=closed)
+                                     prefix="📣 Post to:", callback="ANNOUNCE_TARGET",
+                                     view="LAUNCH_ANNOUNCE", closed=closed)
         if not closed:
-            rows.insert(0, [InlineKeyboardButton("💬 General Chat", callback_data="ANNOUNCE_TARGET|0")])
+            rows.insert(0, [InlineKeyboardButton("💬 Post to: General Chat (Main Channel)", callback_data="ANNOUNCE_TARGET|0")])
             try:
                 from services.google_sheets import get_cached_values
                 for o_row in get_cached_values(tab_name="OTHERS") or []:
                     if o_row and str(o_row[0]).isdigit():
                         o_name = o_row[1].strip() if len(o_row) > 1 and o_row[1] else "Bonding/Misc Thread"
-                        rows.append([InlineKeyboardButton(f"☕ {o_name}", callback_data=f"ANNOUNCE_TARGET|{o_row[0]}")])
+                        rows.append([InlineKeyboardButton(f"☕ Post to: {o_name} ({o_row[0]})", callback_data=f"ANNOUNCE_TARGET|{o_row[0]}")])
             except Exception as err:
                 print(f"[WARN] announce: failed to read OTHERS tab: {err}")
         markup = InlineKeyboardMarkup(rows + nav)

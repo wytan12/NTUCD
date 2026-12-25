@@ -275,13 +275,14 @@ async def initiate_announce_portal_via_dm(update: Update, context: ContextTypes.
         if status_loading: await status_loading.delete()
         await context.bot.send_message(chat_id=target_chat.id, text=prompt_text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
 
-def perf_picker_rows(records, today, *, callback: str, view: str, closed: bool = False):
+def perf_picker_rows(records, today, *, prefix: str, callback: str, view: str, closed: bool = False):
     """Button rows of a performance picker, shared by Edit Performance,
     Reminders and Broadcast → (event rows, navigation rows).
 
     Main view: upcoming / TBD events, soonest first, with a button to the
     `closed` view (finished and REJECTED ones, latest first). `view` is the
-    DASH_VIEW target; its closed twin is `<view>_CLOSED`.
+    DASH_VIEW target; its closed twin is `<view>_CLOSED`. Buttons read
+    `<prefix> <event name> (<thread id>)`.
     """
     from datetime import date
     from handlers.timeline_handlers import is_past_event, parse_cell_dates
@@ -293,23 +294,18 @@ def perf_picker_rows(records, today, *, callback: str, view: str, closed: bool =
         status = str(row.get("STATUS", "")).strip().upper()
         dates = parse_cell_dates(row.get("PERF DATE | TIME"))
         if status == "REJECTED" or is_past_event(row, today):
-            done.append((max(dates, default=date.min), status, row))
+            done.append((max(dates, default=date.min), row))
         else:
             # A multi-date show is listed under its next date, not its first.
-            upcoming.append((min((d for d in dates if d >= today), default=date.max), status, row))
+            upcoming.append((min((d for d in dates if d >= today), default=date.max), row))
     upcoming.sort(key=lambda e: e[0])
     done.sort(key=lambda e: e[0], reverse=True)
 
-    rows = []
-    for day, status, row in (done if closed else upcoming):
-        icon = {"ACCEPTED": "✅", "REJECTED": "❌"}.get(status, "⏳")
-        if day in (date.min, date.max):
-            when = "TBD"
-        else:
-            when = f"{day.day} {day:%b}" + ("" if day.year == today.year else f" {day:%Y}")
-        name = row.get("EVENT NAME") or "Unnamed Event"
-        # Date first: Telegram cuts long labels off at the end.
-        rows.append([InlineKeyboardButton(f"{icon} {when} · {name}", callback_data=f"{callback}|{row['THREAD ID']}")])
+    rows = [
+        [InlineKeyboardButton(f"{prefix} {row.get('EVENT NAME') or 'Unnamed Event'} ({row['THREAD ID']})",
+                              callback_data=f"{callback}|{row['THREAD ID']}")]
+        for _, row in (done if closed else upcoming)
+    ]
 
     nav = []
     if closed:
@@ -323,14 +319,11 @@ def perf_picker_rows(records, today, *, callback: str, view: str, closed: bool =
 def _modify_list_view(records, today, closed: bool = False):
     """(text, keyboard) of the Edit Performance picker. Closed events stay
     editable there (reschedule, un-reject)."""
-    rows, nav = perf_picker_rows(records, today, callback="LIST_MODIFY", view="LAUNCH_MODIFY", closed=closed)
+    rows, nav = perf_picker_rows(records, today, prefix="⚙️", callback="LIST_MODIFY", view="LAUNCH_MODIFY", closed=closed)
     if closed:
         text = "📁 *Past & Rejected Performances*\nWhich performance would you like to modify?"
     else:
-        text = "🛠️ *Edit Performance*\n" + (
-            "Which upcoming performance would you like to modify?" if rows
-            else "No upcoming performances.")
-        text += "\n\n✅ Accepted · ⏳ Pending"
+        text = "🛠️ *Performance Modification Portal*\nWhich PERFORMANCE topic would you like to modify:"
     return text, InlineKeyboardMarkup(rows + nav)
 
 

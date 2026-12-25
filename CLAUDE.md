@@ -606,7 +606,7 @@ on the spot and sent the link.
      (`REMIND_ESCROW_CONFIRM|YES/NO`): "Approve & Broadcast" flips STATUS to
      ACCEPTED in the sheet and immediately broadcasts the checklist.
 4. **Modify** (Cockpit → 🛠️ Edit Performance → tappable event list showing
-   **upcoming / TBD events only**, soonest first, as `✅ 12 Feb 2027 · Name`; finished
+   **upcoming / TBD events only**, soonest first; finished
    and REJECTED ones sit behind `📁 Past & Rejected (n)`, `LAUNCH_MODIFY_CLOSED`;
    both views come from `_modify_list_view` / `perf_picker_rows`): the field menu shows a **public summary preview + internal registry
    preview** (Event Type / Remuneration / Status). Edits are **staged in

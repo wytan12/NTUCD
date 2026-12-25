@@ -113,7 +113,7 @@ def test_edit_save_writes_under_the_right_headers(header):
     assert {k: cells[k] for k in edits} == edits
     # The success banner lands on top of the shared event list.
     shown = query.edit_message_text.call_args.args[0]
-    assert "✅" in shown and "Edit Performance" in shown
+    assert "✅" in shown and "Performance Modification Portal" in shown
 
 
 @pytest.mark.parametrize("header", [SHEET_COLUMNS, STAGE_LAST])

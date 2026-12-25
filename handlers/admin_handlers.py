@@ -4,7 +4,8 @@ from utils.decorators import admin_only
 from services.google_sheets import get_gspread_sheet, get_attendance_ws, get_cached_records, invalidate_sheet_cache, perf_column, perf_header
 from config import sg_tz, CHAT_ID, ADMIN_DM_USER_IDS, SHEET_TAB_NAME
 from datetime import datetime, timedelta
-from handlers.private_handlers import DASHBOARD_TEXT, _dashboard_keyboard, _dashboard_back_keyboard
+from handlers.private_handlers import DASHBOARD_TEXT, _dashboard_keyboard, _dashboard_back_keyboard, perf_picker_rows
+from handlers.timeline_handlers import is_past_event, parse_cell_dates
 import re
 from services.alerts import who
 
@@ -133,6 +134,15 @@ def _extract_first_date_object(date_cell_text: str) -> datetime | None:
         return datetime.strptime(date_only_match.group(1), "%d %b %Y")
     except Exception:
         return None
+
+def _next_date_object(perf_cell: str) -> datetime | None:
+    """The next show date still to come, so a multi-date run counts down to the
+    right show after its first one has passed. Falls back to the first date."""
+    today = datetime.now(sg_tz).date()
+    upcoming = [d for d in parse_cell_dates(perf_cell) if d >= today]
+    if upcoming:
+        return datetime.combine(min(upcoming), datetime.min.time())
+    return _extract_first_date_object(perf_cell)
 
 def _countdown_phrase(event_date_obj: datetime | None) -> str:
     if not event_date_obj:
@@ -282,7 +292,7 @@ async def daily_reminder_cron_job(context: ContextTypes.DEFAULT_TYPE):
 #     await execute_manual_test_scan(update, context)
 
 # 🧠 NEW DM PORTAL GENERATOR: Prompts admin to select which event they want to trigger manual reminders for
-async def initiate_remind_portal_via_dm(update: Update, context: ContextTypes.DEFAULT_TYPE, success_banner: str = ""):
+async def initiate_remind_portal_via_dm(update: Update, context: ContextTypes.DEFAULT_TYPE, success_banner: str = "", closed: bool = False):
     """Prompts admin to select an event to trigger manual reminders cleanly inside a single persistent bubble window."""
     target_chat = update.effective_user
     query = update.callback_query
@@ -291,7 +301,10 @@ async def initiate_remind_portal_via_dm(update: Update, context: ContextTypes.DE
     prompt_text = ""
     if success_banner:
         prompt_text = f"{success_banner}\n\n"
-    prompt_text += "🔔 *Manual Reminder Dispatch Center*\nSelect which performance topic thread you want to issue checklist reminders into:"
+    if closed:
+        prompt_text += "📁 *Past & Rejected Performances*\nReminders can't be sent for these. To use one again, change its date or status in 🛠️ Edit Performance."
+    else:
+        prompt_text += "🔔 *Reminders*\nWhich performance would you like to send the checklist reminder to?\n\n✅ Accepted · ⏳ Pending"
 
     try:
         from services.google_sheets import get_cached_records
@@ -317,32 +330,10 @@ async def initiate_remind_portal_via_dm(update: Update, context: ContextTypes.DE
                 context.user_data["master_dash_id"] = msg.message_id
             return
 
-        import re
-        from datetime import datetime
-        
-        # 🎯 Sorting Logic Applied Here
-        def get_sort_date(r):
-            date_str = str(r.get("PERF DATE | TIME", "")).strip()
-            if not date_str or date_str == "-": return datetime.min
-            first_line = date_str.splitlines()[0].strip()
-            match = re.match(r'^(\d{1,2}\s+[a-zA-Z]{3,9}\s+\d{4})', first_line)
-            if match:
-                try: return datetime.strptime(match.group(1), "%d %b %Y")
-                except ValueError: pass
-            return datetime.min
+        rows, nav = perf_picker_rows(records, datetime.now(sg_tz).date(),
+                                     callback="MANUAL_REMIND_TID", view="LAUNCH_REMIND", closed=closed)
+        markup = InlineKeyboardMarkup(rows + nav)
 
-        sorted_records = sorted(records, key=get_sort_date, reverse=True)
-            
-        buttons = []
-        for row in sorted_records:
-            tid = row.get("THREAD ID")
-            if str(tid).isdigit():
-                event_name = row.get("EVENT NAME", "Unnamed Event")
-                buttons.append([InlineKeyboardButton(f"📢 Remind: {event_name} ({tid})", callback_data=f"MANUAL_REMIND_TID|{tid}")])
-                
-        buttons.append([InlineKeyboardButton("🦅 Exit to Cockpit", callback_data="DASH_VIEW|HOME")])
-        markup = InlineKeyboardMarkup(buttons)
-        
         # 🎯 FORCE IN-PLACE SINGLE BUBBLE ALWAYS
         if query:
             await query.edit_message_text(prompt_text, reply_markup=markup, parse_mode="Markdown")
@@ -393,9 +384,8 @@ async def execute_manual_remind_dispatch(update: Update, context: ContextTypes.D
         perf_cell = row.get("PERF DATE | TIME", "").strip()
 
         # GUARD 1: Block Expired Shows
-        event_date_obj = _extract_first_date_object(perf_cell)
-        today_date = datetime.now(sg_tz).date()
-        if event_date_obj and event_date_obj.date() < today_date:
+        event_date_obj = _next_date_object(perf_cell)
+        if is_past_event(row, datetime.now(sg_tz).date()):
             banner = f"⏳ *Manual Remind Blocked: The performance '{event_name}' is already over! Cannot issue reminders into past dates.*"
             await initiate_remind_portal_via_dm(update, context, success_banner=banner)
             return
@@ -547,7 +537,7 @@ async def handle_remind_escrow_callback(update: Update, context: ContextTypes.DE
     event_name = row_data.get("EVENT NAME", "Unnamed Event")
     perf_cell = row_data.get("PERF DATE | TIME", "").strip()
     date_lines = "\n".join([f"• {d.strip()}" for d in perf_cell.splitlines() if d.strip()])
-    notice_text = _compile_checklist_notice_template(event_name, row_data.get("LOCATION", "TBD"), date_lines, _extract_first_date_object(perf_cell))
+    notice_text = _compile_checklist_notice_template(event_name, row_data.get("LOCATION", "TBD"), date_lines, _next_date_object(perf_cell))
     
     await context.bot.send_message(
         chat_id=CHAT_ID,
@@ -562,7 +552,7 @@ async def handle_remind_escrow_callback(update: Update, context: ContextTypes.DE
     )
     await initiate_remind_portal_via_dm(update, context, success_banner=banner_alert)
 
-async def initiate_announce_portal_via_dm(update: Update, context: ContextTypes.DEFAULT_TYPE, success_banner: str = ""):
+async def initiate_announce_portal_via_dm(update: Update, context: ContextTypes.DEFAULT_TYPE, success_banner: str = "", closed: bool = False):
     """Renders all available forum threads for announcement target selection inside a single bubble workspace window."""
     target_chat = update.effective_user
     query = update.callback_query
@@ -571,53 +561,27 @@ async def initiate_announce_portal_via_dm(update: Update, context: ContextTypes.
     prompt_text = ""
     if success_banner:
         prompt_text = f"{success_banner}\n\n"
-    prompt_text += "📢 *Broadcast Announcement Center*\nSelect which active topic thread channel you want to broadcast an official announcement into:"
+    if closed:
+        prompt_text += "📁 *Past & Rejected Performances*\nAnnouncements can't be posted to these. To use one again, change its date or status in 🛠️ Edit Performance."
+    else:
+        prompt_text += "📣 *Broadcast*\nWhere would you like to post your announcement?\n\n✅ Accepted · ⏳ Pending · ☕ Others"
 
     try:
         sheet = get_gspread_sheet()
         records = sheet.get_all_records()
-        buttons = []
-        
-        # Inject main landing channel configuration option safely
-        buttons.append([InlineKeyboardButton("💬 Post to: General Chat (Main Channel)", callback_data="ANNOUNCE_TARGET|0")])
-        
-        if records:
-            import re
-            from datetime import datetime
-            
-            # 🎯 Sorting Logic Applied Here
-            def get_sort_date(r):
-                date_str = str(r.get("PERF DATE | TIME", "")).strip()
-                if not date_str or date_str == "-": return datetime.min
-                first_line = date_str.splitlines()[0].strip()
-                match = re.match(r'^(\d{1,2}\s+[a-zA-Z]{3,9}\s+\d{4})', first_line)
-                if match:
-                    try: return datetime.strptime(match.group(1), "%d %b %Y")
-                    except ValueError: pass
-                return datetime.min
-
-            sorted_records = sorted(records, key=get_sort_date, reverse=True)
-
-            for row in sorted_records:
-                tid = row.get("THREAD ID")
-                if str(tid).isdigit():
-                    event_name = row.get("EVENT NAME", "Unnamed Event")
-                    buttons.append([InlineKeyboardButton(f"📣 Post to: {event_name} ({tid})", callback_data=f"ANNOUNCE_TARGET|{tid}")])
-                    
-        try:
-            from services.google_sheets import get_cached_values
-            others_rows = get_cached_values(tab_name="OTHERS")
-            if others_rows:
-                for o_row in others_rows:
+        rows, nav = perf_picker_rows(records, datetime.now(sg_tz).date(),
+                                     callback="ANNOUNCE_TARGET", view="LAUNCH_ANNOUNCE", closed=closed)
+        if not closed:
+            rows.insert(0, [InlineKeyboardButton("💬 General Chat", callback_data="ANNOUNCE_TARGET|0")])
+            try:
+                from services.google_sheets import get_cached_values
+                for o_row in get_cached_values(tab_name="OTHERS") or []:
                     if o_row and str(o_row[0]).isdigit():
-                        o_tid = int(o_row[0])
                         o_name = o_row[1].strip() if len(o_row) > 1 and o_row[1] else "Bonding/Misc Thread"
-                        buttons.append([InlineKeyboardButton(f"☕ Post to: {o_name} ({o_tid})", callback_data=f"ANNOUNCE_TARGET|{o_tid}")])
-        except Exception as err:
-            print(f"[WARN] Failed to read OTHERS tab inside announcement matrix list template view parameters: {err}")
-
-        buttons.append([InlineKeyboardButton("🦅 Exit to Cockpit", callback_data="DASH_VIEW|HOME")])
-        markup = InlineKeyboardMarkup(buttons)
+                        rows.append([InlineKeyboardButton(f"☕ {o_name}", callback_data=f"ANNOUNCE_TARGET|{o_row[0]}")])
+            except Exception as err:
+                print(f"[WARN] announce: failed to read OTHERS tab: {err}")
+        markup = InlineKeyboardMarkup(rows + nav)
 
         if query:
             await query.edit_message_text(prompt_text, reply_markup=markup, parse_mode="Markdown")
@@ -663,11 +627,7 @@ async def execute_manual_announcement_dispatch(update: Update, context: ContextT
             if perf_row:
                 status = perf_row.get("STATUS", "").strip().upper()
                 event_name = perf_row.get("EVENT NAME", "Unnamed Event")
-                perf_cell = perf_row.get("PERF DATE | TIME", "").strip()
-
-                event_date_obj = _extract_first_date_object(perf_cell)
-                today_date = datetime.now(sg_tz).date()
-                if event_date_obj and event_date_obj.date() < today_date:
+                if is_past_event(perf_row, datetime.now(sg_tz).date()):
                     banner = f"⏳ *Broadcast Blocked: The performance '{event_name}' is already over! Cannot post text into expired topic timelines.*"
                     await initiate_announce_portal_via_dm(update, context, success_banner=banner)
                     return

@@ -275,8 +275,69 @@ async def initiate_announce_portal_via_dm(update: Update, context: ContextTypes.
         if status_loading: await status_loading.delete()
         await context.bot.send_message(chat_id=target_chat.id, text=prompt_text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
 
-async def render_modify_list(update: Update, context: ContextTypes.DEFAULT_TYPE, incoming_query=None) -> None:
+def perf_picker_rows(records, today, *, callback: str, view: str, closed: bool = False):
+    """Button rows of a performance picker, shared by Edit Performance,
+    Reminders and Broadcast → (event rows, navigation rows).
+
+    Main view: upcoming / TBD events, soonest first, with a button to the
+    `closed` view (finished and REJECTED ones, latest first). `view` is the
+    DASH_VIEW target; its closed twin is `<view>_CLOSED`.
+    """
+    from datetime import date
+    from handlers.timeline_handlers import is_past_event, parse_cell_dates
+
+    upcoming, done = [], []
+    for row in records:
+        if not str(row.get("THREAD ID")).isdigit():
+            continue
+        status = str(row.get("STATUS", "")).strip().upper()
+        dates = parse_cell_dates(row.get("PERF DATE | TIME"))
+        if status == "REJECTED" or is_past_event(row, today):
+            done.append((max(dates, default=date.min), status, row))
+        else:
+            # A multi-date show is listed under its next date, not its first.
+            upcoming.append((min((d for d in dates if d >= today), default=date.max), status, row))
+    upcoming.sort(key=lambda e: e[0])
+    done.sort(key=lambda e: e[0], reverse=True)
+
+    rows = []
+    for day, status, row in (done if closed else upcoming):
+        icon = {"ACCEPTED": "✅", "REJECTED": "❌"}.get(status, "⏳")
+        if day in (date.min, date.max):
+            when = "TBD"
+        else:
+            when = f"{day.day} {day:%b}" + ("" if day.year == today.year else f" {day:%Y}")
+        name = row.get("EVENT NAME") or "Unnamed Event"
+        # Date first: Telegram cuts long labels off at the end.
+        rows.append([InlineKeyboardButton(f"{icon} {when} · {name}", callback_data=f"{callback}|{row['THREAD ID']}")])
+
+    nav = []
+    if closed:
+        nav.append([InlineKeyboardButton("🔙 Back to Upcoming", callback_data=f"DASH_VIEW|{view}")])
+    elif done:
+        nav.append([InlineKeyboardButton(f"📁 Past & Rejected ({len(done)})", callback_data=f"DASH_VIEW|{view}_CLOSED")])
+    nav.append([InlineKeyboardButton("🦅 Exit to Cockpit", callback_data="DASH_VIEW|HOME")])
+    return rows, nav
+
+
+def _modify_list_view(records, today, closed: bool = False):
+    """(text, keyboard) of the Edit Performance picker. Closed events stay
+    editable there (reschedule, un-reject)."""
+    rows, nav = perf_picker_rows(records, today, callback="LIST_MODIFY", view="LAUNCH_MODIFY", closed=closed)
+    if closed:
+        text = "📁 *Past & Rejected Performances*\nWhich performance would you like to modify?"
+    else:
+        text = "🛠️ *Edit Performance*\n" + (
+            "Which upcoming performance would you like to modify?" if rows
+            else "No upcoming performances.")
+        text += "\n\n✅ Accepted · ⏳ Pending"
+    return text, InlineKeyboardMarkup(rows + nav)
+
+
+async def render_modify_list(update: Update, context: ContextTypes.DEFAULT_TYPE, incoming_query=None, closed: bool = False, banner: str = "") -> None:
     target_chat = update.effective_user
+    # Remembered so "Back" from an event returns to the list it was picked from.
+    context.user_data["modify_list_closed"] = closed
     try:
         status_loading = None
         if incoming_query is None:
@@ -295,36 +356,11 @@ async def render_modify_list(update: Update, context: ContextTypes.DEFAULT_TYPE,
             return
 
         from datetime import datetime
-        import re
-        
-        # Helper to parse the date for sorting
-        def get_sort_date(row):
-            date_str = str(row.get("PERF DATE | TIME", "")).strip()
-            if not date_str or date_str == "-": 
-                return datetime.min
-            first_line = date_str.splitlines()[0].strip()
-            match = re.match(r'^(\d{1,2}\s+[a-zA-Z]{3,9}\s+\d{4})', first_line)
-            if match:
-                try:
-                    return datetime.strptime(match.group(1), "%d %b %Y")
-                except ValueError:
-                    pass
-            return datetime.min
+        from config import sg_tz
+        prompt_text, markup = _modify_list_view(records, datetime.now(sg_tz).date(), closed)
+        if banner:
+            prompt_text = f"{banner}\n\n{prompt_text}"
 
-        # Sort descending (Latest date at the top)[cite: 23]
-        sorted_records = sorted(records, key=get_sort_date, reverse=True)
-
-        buttons = []
-        for row in sorted_records:
-            tid = row.get("THREAD ID")
-            if str(tid).isdigit():
-                event_name = row.get("EVENT NAME", "Unnamed Event")
-                buttons.append([InlineKeyboardButton(f"⚙️ {event_name} ({tid})", callback_data=f"LIST_MODIFY|{tid}")])
-        
-        buttons.append([InlineKeyboardButton("🦅 Exit to Cockpit", callback_data="DASH_VIEW|HOME")])
-        prompt_text = "🛠️ *Performance Modification Portal*\nWhich PERFORMANCE topic would you like to modify:"
-        markup = InlineKeyboardMarkup(buttons)
-        
         if incoming_query:
             await incoming_query.edit_message_text(prompt_text, reply_markup=markup, parse_mode="Markdown")
         else:
@@ -1009,7 +1045,7 @@ async def handle_dashboard_navigation(update: Update, context: ContextTypes.DEFA
     data = query.data
     _, target_view = data.split("|")
 
-    if target_view in ("LAUNCH_NEW", "LAUNCH_MODIFY", "LAUNCH_ATTD", "LAUNCH_REMIND"):
+    if target_view in ("LAUNCH_NEW", "LAUNCH_MODIFY", "LAUNCH_MODIFY_CLOSED", "LAUNCH_ATTD", "LAUNCH_REMIND", "LAUNCH_REMIND_CLOSED"):
         if not is_main_admin(update.effective_user.id):
             await query.answer("🔒 Main-admin access only. You are not authorised to use this feature.", show_alert=True)
             return
@@ -1295,9 +1331,8 @@ async def handle_dashboard_navigation(update: Update, context: ContextTypes.DEFA
         await query.edit_message_text("📝 *Topic Creation Wizard*\nWhat kind of topic are you creating inside the group forum?", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
         return
 
-    elif target_view == "LAUNCH_MODIFY":
-        from handlers.private_handlers import render_modify_list
-        await render_modify_list(update, context, incoming_query=query)
+    elif target_view in ("LAUNCH_MODIFY", "LAUNCH_MODIFY_CLOSED"):
+        await render_modify_list(update, context, incoming_query=query, closed=target_view == "LAUNCH_MODIFY_CLOSED")
         return
 
     elif target_view == "LAUNCH_ATTD":
@@ -1305,12 +1340,12 @@ async def handle_dashboard_navigation(update: Update, context: ContextTypes.DEFA
         await query.edit_message_text(HOME_TEXT, reply_markup=_build_home_keyboard(), parse_mode="Markdown")
         return
 
-    elif target_view == "LAUNCH_ANNOUNCE":
+    elif target_view in ("LAUNCH_ANNOUNCE", "LAUNCH_ANNOUNCE_CLOSED"):
         from handlers.admin_handlers import initiate_announce_portal_via_dm
-        await initiate_announce_portal_via_dm(update, context)
+        await initiate_announce_portal_via_dm(update, context, closed=target_view == "LAUNCH_ANNOUNCE_CLOSED")
         return
 
-    elif target_view == "LAUNCH_REMIND":
+    elif target_view in ("LAUNCH_REMIND", "LAUNCH_REMIND_CLOSED"):
         from handlers.admin_handlers import initiate_remind_portal_via_dm
-        await initiate_remind_portal_via_dm(update, context)
+        await initiate_remind_portal_via_dm(update, context, closed=target_view == "LAUNCH_REMIND_CLOSED")
         return

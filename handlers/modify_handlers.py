@@ -183,7 +183,8 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
         context.user_data.pop("modify_field", None)
         _clear_pending_edits(context, thread_id)
         from handlers.private_handlers import render_modify_list
-        await render_modify_list(update, context, incoming_query=query)
+        await render_modify_list(update, context, incoming_query=query,
+                                 closed=context.user_data.get("modify_list_closed", False))
         return ConversationHandler.END
 
     if field == "CANCEL" or field_alias == "DASH_VIEW" or thread_token == "HOME":
@@ -311,36 +312,9 @@ async def get_modify_field_callback(update: Update, context: ContextTypes.DEFAUL
         context.user_data.pop("modify_field", None)
         _clear_pending_edits(context, thread_id)
         
-        import re
-        from datetime import datetime
-        
-        records = get_cached_records()
-        context.user_data["cached_records"] = records
-        
-        def get_sort_date(r):
-            date_str = str(r.get("PERF DATE | TIME", "")).strip()
-            if not date_str or date_str == "-": return datetime.min
-            first_line = date_str.splitlines()[0].strip()
-            match = re.match(r'^(\d{1,2}\s+[a-zA-Z]{3,9}\s+\d{4})', first_line)
-            if match:
-                try: return datetime.strptime(match.group(1), "%d %b %Y")
-                except ValueError: pass
-            return datetime.min
-
-        sorted_records = sorted(records, key=get_sort_date, reverse=True)
-        buttons = []
-        for r in sorted_records:
-            tid = r.get("THREAD ID")
-            if str(tid).isdigit():
-                event_name = r.get("EVENT NAME", "Unnamed Event")
-                buttons.append([InlineKeyboardButton(f"⚙️ {event_name} ({tid})", callback_data=f"LIST_MODIFY|{tid}")])
-                
-        buttons.append([InlineKeyboardButton("🦅 Exit to Cockpit", callback_data="DASH_VIEW|HOME")])
-        
-        # Inject the success message above the list prompt!
-        prompt_text = f"{success_msg}\n\n🛠️ *Performance Modification Portal*\nWhich PERFORMANCE topic would you like to modify:"
-        
-        await query.edit_message_text(prompt_text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+        from handlers.private_handlers import render_modify_list
+        await render_modify_list(update, context, incoming_query=query, banner=success_msg,
+                                 closed=context.user_data.get("modify_list_closed", False))
         return ConversationHandler.END
 
     context.user_data["modify_field"] = field

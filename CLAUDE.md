@@ -599,13 +599,16 @@ on the spot and sent the link.
    - **Automatic**: `daily_reminder_cron_job` (09:00 SGT) scans for performances
      exactly 7 days away; ACCEPTED → posts the prep checklist (with a countdown
      line) into the topic; blank STATUS → DMs MAIN admins a nudge.
-   - **Manual**: Cockpit → ⏰ Reminders → topic picker (sorted latest perf date
-     first). Guards: past events and REJECTED are blocked (banner). A
+   - **Manual**: Cockpit → ⏰ Reminders → topic picker (same upcoming-first list
+     as Edit Performance, shared `perf_picker_rows`; `LAUNCH_REMIND_CLOSED` holds past /
+     REJECTED ones). Guards: REJECTED and past events (**every** date gone) are blocked (banner). A
      blank/PENDING event triggers the **escrow gate**
      (`REMIND_ESCROW_CONFIRM|YES/NO`): "Approve & Broadcast" flips STATUS to
      ACCEPTED in the sheet and immediately broadcasts the checklist.
-4. **Modify** (Cockpit → 🛠️ Edit Performance → tappable event list, sorted latest
-   first): the field menu shows a **public summary preview + internal registry
+4. **Modify** (Cockpit → 🛠️ Edit Performance → tappable event list showing
+   **upcoming / TBD events only**, soonest first, as `✅ 12 Feb 2027 · Name`; finished
+   and REJECTED ones sit behind `📁 Past & Rejected (n)`, `LAUNCH_MODIFY_CLOSED`;
+   both views come from `_modify_list_view` / `perf_picker_rows`): the field menu shows a **public summary preview + internal registry
    preview** (Event Type / Remuneration / Status). Edits are **staged in
    `user_data` ("pending edits")** — nothing is written until 💾 **Save & Push
    Updates**, which batch-writes the changed cells, then:
@@ -615,7 +618,8 @@ on the spot and sent the link.
      event is not REJECTED** (internal-only edits don't ping the topic),
    - returns to the event list with a success banner.
 5. **Announce**: Cockpit → 📣 Broadcast → target picker (General Chat = thread 0,
-   all PERF topics sorted latest-first, all OTHERS). Past-dated and REJECTED
+   upcoming PERF topics soonest first, all OTHERS; past / REJECTED PERF topics behind
+   `LAUNCH_ANNOUNCE_CLOSED`). Past (every date gone) and REJECTED
    performances are blocked. The bubble switches to text-capture mode
    (`modify_field = "ANNOUNCEMENT_TEXT_CAPTURE"`); the typed message is deleted
    from the DM and forwarded verbatim (Markdown) to the target thread.

@@ -103,13 +103,17 @@ def test_edit_save_writes_under_the_right_headers(header):
     query = AsyncMock()
     query.data = "MODIFY|PUBLISH_SUMMARY|7"
     with patch.object(mh, "get_gspread_sheet", return_value=sheet), \
-         patch.object(mh, "get_cached_records", return_value=[]), \
+         patch.object(mh, "get_cached_records", return_value=sheet.get_all_records.return_value), \
+         patch.object(ph, "get_cached_records", return_value=sheet.get_all_records.return_value), \
          patch("handlers.timeline_handlers.refresh_timeline_soon"):
-        asyncio.run(mh.get_modify_field_callback(SimpleNamespace(callback_query=query), ctx))
+        asyncio.run(mh.get_modify_field_callback(SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1)), ctx))
     cells = {header[c.args[1] - 1]: c.args[2] for c in sheet.update_cell.call_args_list}
     # The re-published summary also stores its new message id.
     assert set(cells) == set(edits) | {"SUMMARY MSG ID"}
     assert {k: cells[k] for k in edits} == edits
+    # The success banner lands on top of the shared event list.
+    shown = query.edit_message_text.call_args.args[0]
+    assert "✅" in shown and "Edit Performance" in shown
 
 
 @pytest.mark.parametrize("header", [SHEET_COLUMNS, STAGE_LAST])
